@@ -68,6 +68,20 @@ const CC_BADGE = {
   'R-0': ['open',   'Open — no chain controls'],
 };
 
+/* What the current controls mean for passenger cars (not trucks).
+   R-1/R-2 exempt 4WD/AWD with snow tires; R-3 has no exceptions.
+   Truck screening (TS) does not restrict cars. */
+const CAR_RULES = {
+  'R-3': 'Chains required on all vehicles — no exceptions, including 4WD/AWD',
+  'R-2': 'Chains required — except 4WD/AWD with snow tires (carry chains)',
+  'R-1': 'Chains required — except 4WD/AWD with snow tires',
+  'TS': 'No chain requirement for cars — trucks are being screened for chains',
+  'TTSD': 'No chain requirement for cars — trucks are being screened for chains',
+  'VM': 'No chain requirement for cars — metering at the chain checkpoint',
+  'W': 'No chains required — watch for snow on pavement',
+  'R-0': 'No chains required',
+};
+
 async function fetchTimeout(url, ms, opts = {}) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
@@ -273,8 +287,13 @@ async function buildConditions() {
     if (closures.length && !fullClosure) {
       detail += (detail ? ' ' : '') + `${closures.length} active lane closure${closures.length > 1 ? 's' : ''} reported.`;
     }
+    const carRule = fullClosure
+      ? 'Road closed to all traffic'
+      : summary
+        ? (CAR_RULES[summary.worstStatus] || null)
+        : null;
     return {
-      id: h.id, badge, badgeLabel, detail,
+      id: h.id, badge, badgeLabel, detail, carRule,
       controls: summary ? summary.active : [],
       closures,
       notes: roadNotes[i] || null,

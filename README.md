@@ -3,7 +3,9 @@
 A single-page dashboard showing, at a glance:
 
 - **Roads to Tahoe** — Caltrans chain controls & active closures for I-80
-  (Donner Pass), US-50 (Echo Summit), SR-89, SR-267 and SR-28.
+  (Donner Pass), US-50 (Echo Summit), SR-89, SR-267 and SR-28. Each road
+  card also states the rule for passenger cars explicitly (e.g. chains
+  required / no chains required).
 - **Resorts** — lift status (via Liftie) + 3-day snow forecast for 13 Tahoe
   resorts: Palisades Tahoe, Heavenly, Northstar, Kirkwood, Sierra-at-Tahoe,
   Sugar Bowl, Mt. Rose, Boreal, Diamond Peak, Homewood, Donner Ski Ranch,

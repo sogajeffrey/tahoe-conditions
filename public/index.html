@@ -151,18 +151,23 @@ const SNAPSHOT = {
   roads: [
     {id:"i80", badge:"chains", badgeLabel:"Truck screening",
      detail:"Trucks screened for chains at Applegate (eastbound) and Mogul (westbound) — max chains in possession required to proceed. Passenger vehicles: no chain controls at the summit (R-0). Dense fog advisory at the Bay Bridge.",
+     carRule:"No chain requirement for cars — trucks are being screened for chains",
      controls:[{location:"Applegate", status:"TS", description:"All trucks must stop at the chain check point; screening for chains in progress."}]},
     {id:"us50", badge:"open", badgeLabel:"Open — no chain controls",
      detail:"No chain controls in effect (R-0). Dense fog advisory in the Sacramento Valley.",
+     carRule:"No chains required",
      controls:[]},
     {id:"sr89", badge:"open", badgeLabel:"Open — no chain controls",
      detail:"No chain controls in the Tahoe Basin (R-0). Note: the Monitor Pass segment south of the lake is closed for the winter.",
+     carRule:"No chains required",
      controls:[]},
     {id:"sr267", badge:"open", badgeLabel:"Open — no chain controls",
      detail:"No traffic restrictions reported (R-0).",
+     carRule:"No chains required",
      controls:[]},
     {id:"sr28", badge:"open", badgeLabel:"Open — no chain controls",
      detail:"No traffic restrictions reported (R-0).",
+     carRule:"No chains required",
      controls:[]},
   ],
 };
@@ -201,9 +206,11 @@ function roadCard(hwy, road) {
     : "";
   const notes = road && road.notes ? `<p class="note">${esc(road.notes)}</p>` : "";
   const sample = road && road.sample ? `<p class="note">Sample data from ${esc(road.sample)} — deploy the Worker for live updates.</p>` : "";
+  const cars = road && road.carRule ? `<p class="detail">🚗 <b>Cars:</b> ${esc(road.carRule)}</p>` : "";
   return `<article class="card">
     <h3>${esc(hwy.label)}</h3><div class="where">${esc(hwy.sub)}</div>
     <span class="badge ${esc(badge)}">${esc(label)}</span>
+    ${cars}
     <p class="detail">${esc(detail)}</p>${closures}${notes}${sample}
     <p class="links"><a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a><a href="https://roads.dot.ca.gov/roadscell.php?roadnumber=${hwy.caltrans}" target="_blank" rel="noopener">Caltrans text conditions</a></p>
   </article>`;
@@ -281,7 +288,7 @@ async function loadDirect() {
   const roads = HIGHWAYS.map((h) => {
     const s = SNAPSHOT.roads.find((x) => x.id === h.id) || {};
     return {id: h.id, badge: s.badge || "unknown", badgeLabel: s.badgeLabel || "Status unavailable",
-      detail: s.detail || "", controls: s.controls || [], closures: [], sample: SNAPSHOT.asOf};
+      detail: s.detail || "", carRule: s.carRule || null, controls: s.controls || [], closures: [], sample: SNAPSHOT.asOf};
   });
   const resorts = RESORTS.map((r) => ({
     name: r.name, site: r.site, liftsTotal: r.lifts, runsTotal: r.runs,
