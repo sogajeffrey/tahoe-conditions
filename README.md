@@ -53,7 +53,10 @@ Browser ──► Worker (tahoe.jeffventures.org)
   7 NWS + 8 roadscell + 4 CWWP2 + 2 Open-Meteo), under the Workers
   free-tier limit of 50 subrequests per request. Typical and worst case are
   the same: a failed direct lift source returns "unavailable" without a
-  Liftie retry (see below).
+  Liftie retry (see below) — except one retry each for the Alterra and
+  POWDR feeds, whose endpoints occasionally return an HTML error page or
+  time out (observed live Dec 1, 2026). Worst case with all retries: 48
+  fetches, still under 50.
 - Lift status comes direct from the resort where available (see table
   below). **Liftie is attempted only for resorts with no direct source**
   (Bear Valley, China Peak, Dodge Ridge, Mt. Shasta Ski Park): Liftie is

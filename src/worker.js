@@ -38,7 +38,8 @@
  * (22 lift/status + 7 NWS + 8 roadscell + 4 CWWP2 + 2 Open-Meteo),
  * under the 50 subrequest/request limit. Typical and worst case are the
  * same: a failed direct lift source returns "unavailable" without a
- * Liftie retry (see above).
+ * Liftie retry (see above) — except one retry each for the Alterra and
+ * POWDR feeds (worst case 43 + 5 = 48, still under 50).
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -284,6 +285,19 @@ async function fetchLiftie(resort) {
 }
 
 /* ---- Direct lift status (no Liftie) ---- */
+/* One retry on failure: the Alterra/POWDR feeds occasionally return an
+   HTML error page or time out (observed live Dec 1, 2026 — June's
+   mtnpowder feed returned a doctype page once, then valid JSON on the
+   next call; Soda Springs also flapped). The retry adds at most 5
+   fetches (3 Alterra + 2 POWDR) in the worst case, keeping the total
+   under the 50-subrequest limit (43 + 5 = 48). */
+async function retryOnce(fn, delayMs = 500) {
+  try { return await fn(); }
+  catch (e) {
+    await new Promise((r) => setTimeout(r, delayMs));
+    return fn();
+  }
+}
 /* Alterra (Palisades, Mammoth, June): two-step. The resort's public
    mtnfeed JSON hands out a bearer token + resort IDs; the mtnpowder feed
    then returns live lifts AND a resort-reported SnowReport (base range,
@@ -501,9 +515,9 @@ async function fetchHtmlLift(resort) {
 async function fetchDirectLift(resort) {
   try {
     let r;
-    if (resort.direct.kind === 'alterra') r = await fetchAlterra(resort);
+    if (resort.direct.kind === 'alterra') r = await retryOnce(() => fetchAlterra(resort));
     else if (resort.direct.kind === 'epic') r = await fetchEpic(resort);
-    else if (resort.direct.kind === 'powdr') r = await fetchPowdr(resort);
+    else if (resort.direct.kind === 'powdr') r = await retryOnce(() => fetchPowdr(resort));
     else if (resort.direct.kind === 'html') r = await fetchHtmlLift(resort);
     else return null;
     return { ...resort, liftsOpen: r.liftsOpen, runsOpen: null, status: r.status, source: 'direct', snow: r.snow || null };
