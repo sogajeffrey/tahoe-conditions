@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tahoe Conditions — Roads, Resorts &amp; Snow</title>
-<meta name="description" content="Live Tahoe conditions: Caltrans chain controls and closures for I-80, US-50, SR-89, SR-267 and SR-28, ski resort lift status, and the snow forecast." />
+<meta name="description" content="Live Tahoe & Eastern Sierra conditions: Caltrans chain controls and closures for I-80, US-50, SR-89, SR-267, SR-28, US-395, SR-203 and SR-158, ski resort lift status, and the snow forecast." />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231e40af'/><polygon points='8,48 26,18 44,48' fill='%23dbeafe'/><polygon points='26,18 19,30 23,28 26,32 29,27 33,30' fill='%23ffffff'/><polygon points='22,54 42,24 62,54' fill='%23dbeafe'/><polygon points='42,24 34,37 39,34 42,38 46,34 50,37' fill='%23ffffff'/></svg>" />
 <meta name="theme-color" content="#1e40af" />
 <style>
@@ -62,6 +62,15 @@
   .stats b{color:var(--ink)}
   .snowline{font-size:13.5px;color:var(--ink2)}
   .snowline b{color:var(--blue)}
+  /* pass badges + filter chips */
+  .pass-badges{display:flex;flex-wrap:wrap;gap:6px}
+  .pass-badge{font-size:11px;font-weight:700;letter-spacing:.03em;border:1px solid var(--line);
+    border-radius:999px;padding:2px 8px;color:var(--ink2);background:var(--bg2)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+  .chip{background:var(--card);color:var(--ink2);border:1px solid var(--line);
+    border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600}
+  .chip:hover{background:var(--card2)}
+  .chip.active{background:var(--blue);color:#0b1526;border-color:var(--blue)}
   /* weather */
   .wx-card{grid-column:1/-1}
   .wx-day{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:10px}
@@ -93,14 +102,15 @@
   </header>
 
   <section id="roads-sec">
-    <h2>🛣️ Roads to Tahoe</h2>
-    <p class="sec-sub">Caltrans chain controls &amp; closures — I-80 over Donner Pass, US-50 over Echo Summit, and the highways around the lake.</p>
+    <h2>🛣️ Roads to Tahoe &amp; Mammoth</h2>
+    <p class="sec-sub">Caltrans chain controls &amp; closures — I-80 over Donner Pass, US-50 over Echo Summit, the highways around the lake, and US-395 / SR-203 / SR-158 down to Mammoth Lakes and June Lake.</p>
     <div class="grid" id="roads"></div>
   </section>
 
   <section id="resorts-sec">
     <h2>🎿 Resorts</h2>
-    <p class="sec-sub">Lift status where available, plus the snow forecast for each mountain. Tap a resort name for its official site.</p>
+    <p class="sec-sub">Lift status where available, plus the snow forecast for each mountain. Tap a resort name for its official site. Use the pass filter to show only resorts on your pass.</p>
+    <div class="chips" id="pass-chips"></div>
     <div class="grid" id="resorts"></div>
   </section>
 
@@ -111,7 +121,7 @@
   </section>
 
   <footer>
-    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Vail resorts, POWDR resorts) with Liftie as fallback · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
+    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Mammoth &amp; June via Alterra; Vail resorts via their status pages; POWDR resorts via API; Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak, Homewood, Donner Ski Ranch &amp; Tahoe Donner via their own status pages) with Liftie as fallback for resorts with no direct source · Resort-reported snow (base, 24h, season) from Alterra's feed for Palisades, Mammoth &amp; June · Season-pass affiliations verified against the official Ikon, Epic, Indy Pass &amp; Cali Pass rosters (Dec 1, 2026) · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
     <p>Road status can change fast in a storm. Always confirm with <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> or 1-800-427-7623 before you leave. Chains: R-1 = chains except cars/light trucks with snow tires (must still carry chains) · R-2 = chains except 4WD/AWD with snow tires on all four wheels · R-3 = chains on all vehicles, no exceptions.</p>
     <p>Built for <a href="https://tahoe.jeffventures.org/">tahoe.jeffventures.org</a> · <a href="https://www.jeffventures.org/">JeffVentures</a></p>
   </footer>
@@ -119,21 +129,36 @@
 
 <script>
 "use strict";
-/* ---- Static metadata (verified Nov 30, 2026 via OpenSkiMap) ---- */
+/* ---- Static metadata ----
+   Resort lifts/runs: original 13 verified Nov 30, 2026 via OpenSkiMap
+   (Diamond Peak corrected to 7 lifts Dec 1, 2026 per the resort's own
+   2026-27 press kit); Mammoth 25/180 per its 2026/27 fact sheet, June
+   7/41, Bear Valley 9/75, China Peak 9/45, Dodge Ridge 12/67,
+   Mt. Shasta 6/38 (resort figures). Passes verified Dec 1, 2026 against
+   the official Ikon / Epic / Indy / Cali Pass rosters; Sugar Bowl is on
+   Mountain Collective, which is not one of the four filter passes, so it
+   has no badge and shows under Independent. */
+const PASS_LABELS = { ikon: "Ikon", epic: "Epic", indy: "Indy", cali: "Cali" };
 const RESORTS = [
-  {name:"Palisades Tahoe",  slug:"palisades",      lat:39.192, lon:-120.250, site:"https://www.palisadestahoe.com",      lifts:27, runs:122},
-  {name:"Heavenly",         slug:"heavenly",       lat:38.940, lon:-119.912, site:"https://www.skiheavenly.com/",        lifts:27, runs:143},
-  {name:"Northstar",        slug:"northstar",      lat:39.259, lon:-120.137, site:"https://www.northstarcalifornia.com/",lifts:20, runs:130},
-  {name:"Kirkwood",         slug:"kirkwood",       lat:38.674, lon:-120.065, site:"https://www.kirkwood.com/",          lifts:13, runs:58},
-  {name:"Sierra-at-Tahoe",  slug:"sierra",         lat:38.796, lon:-120.079, site:"https://www.sierraattahoe.com/",     lifts:13, runs:41},
-  {name:"Sugar Bowl",       slug:"sugarbowl",      lat:39.301, lon:-120.336, site:"https://www.sugarbowl.com/",         lifts:13, runs:94},
-  {name:"Mt. Rose",         slug:"mtrose",         lat:39.319, lon:-119.884, site:"https://skirose.com/",              lifts:8,  runs:60},
-  {name:"Boreal",           slug:"boreal",         lat:39.331, lon:-120.348, site:"https://www.rideboreal.com/winter",  lifts:7,  runs:30},
-  {name:"Diamond Peak",     slug:"diamondpeak",    lat:39.254, lon:-119.914, site:"https://www.diamondpeak.com/",       lifts:6,  runs:31},
-  {name:"Homewood",         slug:"homewood",       lat:39.077, lon:-120.173, site:"https://www.skihomewood.com/",      lifts:7,  runs:70},
-  {name:"Donner Ski Ranch", slug:"donner",         lat:39.323, lon:-120.338, site:"https://www.donnerskiranch.com/",    lifts:8,  runs:52},
-  {name:"Soda Springs",     slug:"sodasprings",    lat:39.318, lon:-120.385, site:"https://www.skisodasprings.com/",    lifts:6,  runs:18},
-  {name:"Tahoe Donner",     slug:"tahoedonner",    lat:39.367, lon:-120.272, site:"https://www.tahoedonner.com/downhill-ski/", lifts:5, runs:0},
+  {name:"Palisades Tahoe",  slug:"palisades",      lat:39.192, lon:-120.250, site:"https://www.palisadestahoe.com",      lifts:27, runs:122, passes:["ikon"]},
+  {name:"Heavenly",         slug:"heavenly",       lat:38.940, lon:-119.912, site:"https://www.skiheavenly.com/",        lifts:27, runs:143, passes:["epic"]},
+  {name:"Northstar",        slug:"northstar",      lat:39.259, lon:-120.137, site:"https://www.northstarcalifornia.com/",lifts:20, runs:130, passes:["epic"]},
+  {name:"Kirkwood",         slug:"kirkwood",       lat:38.674, lon:-120.065, site:"https://www.kirkwood.com/",          lifts:13, runs:58,  passes:["epic"]},
+  {name:"Sierra-at-Tahoe",  slug:"sierra",         lat:38.796, lon:-120.079, site:"https://www.sierraattahoe.com/",     lifts:13, runs:41,  passes:["ikon","cali"]},
+  {name:"Sugar Bowl",       slug:"sugarbowl",      lat:39.301, lon:-120.336, site:"https://www.sugarbowl.com/",         lifts:13, runs:94,  passes:[]},
+  {name:"Mt. Rose",         slug:"mtrose",         lat:39.319, lon:-119.884, site:"https://skirose.com/",              lifts:8,  runs:60,  passes:[]},
+  {name:"Boreal",           slug:"boreal",         lat:39.331, lon:-120.348, site:"https://www.rideboreal.com/",        lifts:7,  runs:30,  passes:[]},
+  {name:"Diamond Peak",     slug:"diamondpeak",    lat:39.254, lon:-119.914, site:"https://www.diamondpeak.com/",       lifts:7,  runs:31,  passes:[]},
+  {name:"Homewood",         slug:"homewood",       lat:39.077, lon:-120.173, site:"https://www.skihomewood.com/",      lifts:7,  runs:70,  passes:[]},
+  {name:"Donner Ski Ranch", slug:"donner",         lat:39.323, lon:-120.338, site:"https://www.donnerskiranch.com/",    lifts:8,  runs:52,  passes:["indy"]},
+  {name:"Soda Springs",     slug:"sodasprings",    lat:39.318, lon:-120.385, site:"https://www.skisodasprings.com/",    lifts:6,  runs:18,  passes:[]},
+  {name:"Tahoe Donner",     slug:"tahoedonner",    lat:39.367, lon:-120.272, site:"https://www.tahoedonner.com/downhill-ski/", lifts:5, runs:0, passes:[]},
+  {name:"Mammoth Mountain", slug:"mammoth",        lat:37.644, lon:-119.009, site:"https://www.mammothmountain.com/",   lifts:25, runs:180, passes:["ikon"]},
+  {name:"June Mountain",    slug:"june",           lat:37.754, lon:-119.076, site:"https://www.junemountain.com/",      lifts:7,  runs:41,  passes:["ikon"]},
+  {name:"Bear Valley",      slug:"bearvalley",     lat:38.483, lon:-120.050, site:"https://www.bearvalley.com/",        lifts:9,  runs:75,  passes:["indy","cali"]},
+  {name:"China Peak",       slug:"chinapeak",      lat:37.226, lon:-119.158, site:"https://www.skichinapeak.com/",      lifts:9,  runs:45,  passes:["indy","cali"]},
+  {name:"Dodge Ridge",      slug:"dodgeridge",     lat:38.190, lon:-119.939, site:"https://dodgeridge.com/",            lifts:12, runs:67,  passes:["indy","cali"]},
+  {name:"Mt. Shasta Ski Park", slug:"mtshasta",     lat:41.327, lon:-122.201, site:"https://www.skipark.com/",           lifts:6,  runs:38,  passes:["indy","cali"]},
 ];
 const HIGHWAYS = [
   {id:"i80",   label:"I-80",   sub:"Donner Pass · Sacramento to Reno", route:"I-80",  caltrans:80},
@@ -141,6 +166,9 @@ const HIGHWAYS = [
   {id:"sr89",  label:"SR-89",  sub:"Tahoe City – South Lake Tahoe",  route:"SR-89", caltrans:89},
   {id:"sr267", label:"SR-267", sub:"Truckee – Kings Beach",          route:"SR-267", caltrans:267},
   {id:"sr28",  label:"SR-28",  sub:"North Shore · Tahoe City – Kings Beach", route:"SR-28", caltrans:28},
+  {id:"us395", label:"US-395", sub:"Bishop – Mammoth Lakes – Bridgeport", route:"US-395", caltrans:395},
+  {id:"sr203", label:"SR-203", sub:"US-395 – Mammoth Lakes",         route:"SR-203", caltrans:203},
+  {id:"sr158", label:"SR-158", sub:"June Lake Loop",                  route:"SR-158", caltrans:158},
 ];
 const PLACES = [
   {name:"Truckee", lat:39.32, lon:-120.18},
@@ -148,6 +176,8 @@ const PLACES = [
   {name:"Palisades Tahoe", lat:39.19, lon:-120.25},
   {name:"Heavenly", lat:38.94, lon:-119.92},
   {name:"Kirkwood", lat:38.67, lon:-120.07},
+  {name:"Mammoth Lakes", lat:37.65, lon:-119.03},
+  {name:"June Lake", lat:37.88, lon:-119.07},
 ];
 /* Sample road data — real Caltrans data fetched Sun Nov 30, 2026, ~9:36 PM PT.
    Used ONLY in preview mode (no Worker). Labeled as a sample on the page. */
@@ -231,17 +261,35 @@ function resortCard(r, wx) {
     if (d.snowLo != null && d.snowHi != null && d.snowHi - d.snowLo >= 1) s += ` (${d.snowLo.toFixed(1)}–${d.snowHi.toFixed(1)}″)`;
     return s;
   }).join(" · ") : "";
+  const badges = (r.passes || []).map((p) => `<span class="pass-badge">${esc(PASS_LABELS[p] || p)}</span>`).join("");
+  /* Resort-reported snow (Alterra feed only): base range, 24h new, season
+     total, plus the resort's conditions text when it has one. */
+  let resortSnow = "";
+  if (r.snow) {
+    const parts = [];
+    if (r.snow.baseRangeIn) parts.push(`Base <b>${esc(r.snow.baseRangeIn.replace(" - ", "–"))}″</b>`);
+    if (r.snow.last24In != null) parts.push(`<b>${r.snow.last24In}″</b> new`);
+    if (r.snow.seasonIn != null) parts.push(`<b>${r.snow.seasonIn}″</b> season`);
+    if (r.snow.conditions) parts.push(esc(r.snow.conditions));
+    if (parts.length) resortSnow = `<div class="snowline">Resort snow: ${parts.join(" · ")}</div>`;
+  }
   const src = r.source === "direct" ? `<p class="note">Lift status via resort</p>` : "";
   const park = r.parking && r.parking.reservations
     ? `<p class="note">🅿️ <b>Parking reservations needed${r.parking.note ? ` — ${esc(r.parking.note)}` : ""}</b>${r.parking.url ? ` · <a href="${esc(r.parking.url)}" target="_blank" rel="noopener">Reserve parking</a>` : ""}</p>`
     : "";
+  /* When lift status is unavailable, the note links to the resort site. */
+  const note = r.status === "unknown" && r.site
+    ? `<p class="note">Live lift status unavailable — <a href="${esc(r.site)}" target="_blank" rel="noopener">check the resort site</a>.</p>`
+    : (r.statusNote ? `<p class="note">${esc(r.statusNote)}</p>` : "");
   return `<article class="card resort">
     <div class="resort-top"><h3><a href="${esc(r.site)}" target="_blank" rel="noopener">${esc(r.name)}</a></h3>
     <span class="badge ${badge[0]}">${badge[1]}</span></div>
+    ${badges ? `<div class="pass-badges">${badges}</div>` : ""}
     <div class="stats"><span>${lifts}</span><span>${runs}</span></div>
+    ${resortSnow}
     ${snow ? `<div class="snowline">Snow: ${snow}</div>` : ""}
     ${src}${park}
-    ${r.statusNote ? `<p class="note">${esc(r.statusNote)}</p>` : ""}
+    ${note}
   </article>`;
 }
 
@@ -337,7 +385,8 @@ async function loadDirect() {
   });
   const resorts = RESORTS.map((r) => ({
     name: r.name, site: r.site, liftsTotal: r.lifts, runsTotal: r.runs,
-    liftsOpen: null, runsOpen: null, status: "unknown",
+    liftsOpen: null, runsOpen: null, status: "unknown", passes: r.passes || [],
+    snow: null,
     statusNote: "Live lift status needs the Worker (Liftie) — check the resort site.",
   }));
   return {
@@ -349,7 +398,44 @@ async function loadDirect() {
   };
 }
 
+/* ---------- pass filter (single-select; "all" is the default) ---------- */
+let currentData = null;
+let activePass = "all";
+const PASS_CHIPS = ["all", "ikon", "epic", "indy", "cali", "independent"];
+
+function passCounts(resorts) {
+  const c = { all: resorts.length, independent: 0 };
+  for (const p of ["ikon", "epic", "indy", "cali"]) c[p] = 0;
+  for (const r of resorts) {
+    const ps = r.passes || [];
+    if (!ps.length) c.independent++;
+    for (const p of ps) if (c[p] != null) c[p]++;
+  }
+  return c;
+}
+
+function renderChips() {
+  const resorts = (currentData && currentData.resorts) || [];
+  const counts = passCounts(resorts);
+  const labels = { all: "All", ikon: "Ikon", epic: "Epic", indy: "Indy", cali: "Cali", independent: "Independent" };
+  $("pass-chips").innerHTML = PASS_CHIPS.map((p) =>
+    `<button type="button" class="chip${activePass === p ? " active" : ""}" data-pass="${p}">${labels[p]} (${counts[p]})</button>`
+  ).join("");
+  $("pass-chips").querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => { activePass = btn.dataset.pass; renderChips(); renderResorts(); });
+  });
+}
+
+function renderResorts() {
+  const resorts = (currentData && currentData.resorts) || [];
+  const shown = activePass === "all" ? resorts
+    : activePass === "independent" ? resorts.filter((r) => !(r.passes || []).length)
+    : resorts.filter((r) => (r.passes || []).includes(activePass));
+  $("resorts").innerHTML = shown.map((r) => resortCard(r, currentData.resortWx ? currentData.resortWx[r.name] : null)).join("");
+}
+
 function render(data) {
+  currentData = data;
   $("updated").textContent = fmtTime(data.updatedAt) + " PT";
   const pill = $("live-pill");
   if (data.mode === "worker") {
@@ -363,7 +449,8 @@ function render(data) {
     const road = (data.roads || []).find((r) => r.id === h.id);
     return roadCard(h, road);
   }).join("");
-  $("resorts").innerHTML = (data.resorts || []).map((r) => resortCard(r, data.resortWx ? data.resortWx[r.name] : null)).join("");
+  renderChips();
+  renderResorts();
   const wx = data.weather || [];
   $("weather").innerHTML = wx.length ? wx.map(weatherCard).join("")
     : `<div class="err">Weather forecast is unavailable right now. Try refreshing.</div>`;

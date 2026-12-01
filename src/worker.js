@@ -3,61 +3,97 @@
  *
  * Serves the Tahoe conditions dashboard (static files from ./public via the
  * ASSETS binding) and provides /api/conditions, which aggregates live data:
- *   - Caltrans CWWP2 chain-control feed (District 3) — R-0/R-1/R-2/R-3, truck screening
- *   - Caltrans CWWP2 lane-closure feed (District 3) — active closures on the Tahoe routes
+ *   - Caltrans CWWP2 chain-control feed (Districts 3 and 9) — R-0/R-1/R-2/R-3, truck screening
+ *   - Caltrans CWWP2 lane-closure feed (Districts 3 and 9) — active closures on the routes
  *   - Caltrans roadscell.php text conditions per highway
- *   - Lift status: direct from the resort where available — Palisades via
- *     Alterra's mtnpowder feed, Heavenly/Northstar/Kirkwood via Vail's own
- *     status pages, Boreal/Soda Springs via POWDR's JSON API — with Liftie
- *     (liftie.info) as fallback for those 6 and the only source for the
- *     other 7 resorts. Liftie is behind bot protection; failures degrade to
- *     "status unavailable", never a guess.
- *   - Forecast: NWS (api.weather.gov) snowfall/temps/wind for the 5 places
+ *   - Lift status: direct from the resort where available — Palisades,
+ *     Mammoth and June via Alterra's mtnpowder feed, Heavenly/Northstar/
+ *     Kirkwood via Vail's own status pages, Boreal/Soda Springs via
+ *     POWDR's JSON API, and 7 more via each resort's own server-rendered
+ *     status page (Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak,
+ *     Homewood, Donner Ski Ranch, Tahoe Donner). Liftie (liftie.info) is
+ *     attempted ONLY for resorts with no direct source (Bear Valley,
+ *     China Peak, Dodge Ridge, Mt. Shasta Ski Park) — it is bot-blocked
+ *     from the Worker, so falling back to it after a failed direct fetch
+ *     would only burn subrequests. Failures degrade to "status
+ *     unavailable", never a guess.
+ *   - Forecast: NWS (api.weather.gov) snowfall/temps/wind for the 7 places
  *     (human-adjusted, 2.5 km grid) as the headline, plus Open-Meteo
  *     multi-model (best_match, GFS, ECMWF IFS, ICON) for the snowfall range,
- *     snow level and day/night splits, 7 days, for all 18 locations.
+ *     snow level and day/night splits, 7 days, for all 26 locations.
+ *   - Season passes per resort (ikon/epic/indy/cali), verified Dec 1, 2026
+ *     against the official pass rosters (ikonpass.com, epicpass.com /
+ *     Vail, indyskipass.com, thecalipass.com). Sugar Bowl is on Mountain
+ *     Collective, which is not one of the four filter passes, so it shows
+ *     as independent.
+ *   - Resort-reported snow (base range, 24h, storm, season, conditions)
+ *     parsed from the Alterra mtnpowder SnowReport for Palisades, Mammoth
+ *     and June — zero extra fetches, it rides on the lift-status call.
+ *     No verified snow source exists for the other resorts (POWDR has no
+ *     snow endpoint; the Vail pages are Akamai-blocked), so they get no
+ *     snow line rather than a guess.
  *
  * No API keys. Response is cached 5 minutes (Cache API + Cache-Control).
- * Free-tier budget: one /api/conditions call makes ~28 upstream fetches
- * (14 lift/status + 5 NWS + 5 roadscell + 2 CWWP2 + 2 Open-Meteo),
- * under the 50 subrequest/request limit. Worst case (all direct lift
- * sources fail and fall back to Liftie): ~34 fetches, still under 50.
+ * Free-tier budget: one /api/conditions call makes ~43 upstream fetches
+ * (22 lift/status + 7 NWS + 8 roadscell + 4 CWWP2 + 2 Open-Meteo),
+ * under the 50 subrequest/request limit. Typical and worst case are the
+ * same: a failed direct lift source returns "unavailable" without a
+ * Liftie retry (see above).
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const CACHE_TTL_SECONDS = 300;
 
-/* Resort metadata verified Nov 30, 2026 via OpenSkiMap (lifts/runs totals,
-   coordinates, official sites). Liftie slugs are best-effort guesses — if a
-   resort shows "status unavailable", check its slug at https://liftie.info
-   and correct it here. `direct` marks the 6 resorts with a direct lift
-   source (Alterra mtnpowder feed, Vail status page, POWDR JSON API);
-   the other 7 rely on Liftie. `parking` is from each resort's official
-   parking page (researched Dec 1, 2026): reservations true/false/null
-   (null = unverified — Homewood's official pages conflict), url = the
-   official parking page, note = short scope detail when reservations apply. */
+/* Resort metadata. Lifts/runs totals: original 13 verified Nov 30, 2026 via
+   OpenSkiMap; Mammoth/June/pass-resort counts verified Dec 1, 2026 against
+   the resorts' own figures (Mammoth 25/180 per its 2026/27 fact sheet,
+   June 7/41, Bear Valley 9/75, China Peak 9/45, Dodge Ridge 12/67,
+   Mt. Shasta 6/38). Liftie slugs are best-effort guesses — if a resort
+   shows "status unavailable", check its slug at https://liftie.info
+   and correct it here. `direct` marks the 15 resorts with a direct lift
+   source (Alterra mtnpowder feed, Vail status page, POWDR JSON API, or the
+   resort's own status page parsed as HTML); the other 4 rely on Liftie.
+   `parking` is from each resort's official parking page (researched Dec 1,
+   2026): reservations true/false/null (null = unverified — Homewood's
+   official pages conflict), url = the official parking page, note = short
+   scope detail when reservations apply. `passes` is the resort's 2026-27
+   multi-resort pass affiliation, verified Dec 1, 2026 against the official
+   pass rosters (see header comment). All 19 site URLs were fetched live
+   Dec 1, 2026 and return 200. */
 const RESORTS = [
-  { name: 'Palisades Tahoe',  slug: 'palisades',   lat: 39.192, lon: -120.250, site: 'https://www.palisadestahoe.com',       lifts: 27, runs: 122, direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/palisades-tahoe.json' }, parking: { reservations: true, url: 'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program', note: 'weekends & holidays only' } },
-  { name: 'Heavenly',         slug: 'heavenly',    lat: 38.940, lon: -119.912, site: 'https://www.skiheavenly.com/',         lifts: 27, runs: 143, direct: { kind: 'epic', pageUrl: 'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx', note: 'weekends & peak periods before noon, California Base Area' } },
-  { name: 'Northstar',        slug: 'northstar',   lat: 39.259, lon: -120.137, site: 'https://www.northstarcalifornia.com/', lifts: 20, runs: 130, direct: { kind: 'epic', pageUrl: 'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here.aspx', note: 'weekends & peak periods' } },
-  { name: 'Kirkwood',         slug: 'kirkwood',    lat: 38.674, lon: -120.065, site: 'https://www.kirkwood.com/',           lifts: 13, runs: 58,  direct: { kind: 'epic', pageUrl: 'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.kirkwood.com/explore-the-resort/about-the-resort/parking.aspx', note: 'weekends & peak days until noon' } },
-  { name: 'Sierra-at-Tahoe',  slug: 'sierra',      lat: 38.796, lon: -120.079, site: 'https://www.sierraattahoe.com/',      lifts: 13, runs: 41, parking: { reservations: true, url: 'https://sierraattahoe.com/parking/', note: 'weekends & holidays until noon' } },
-  { name: 'Sugar Bowl',       slug: 'sugarbowl',   lat: 39.301, lon: -120.336, site: 'https://www.sugarbowl.com/',          lifts: 13, runs: 94, parking: { reservations: false, url: 'https://www.sugarbowl.com/directions', note: null } },
-  { name: 'Mt. Rose',         slug: 'mtrose',      lat: 39.319, lon: -119.884, site: 'https://skirose.com/',               lifts: 8,  runs: 60, parking: { reservations: false, url: 'https://skirose.com/mountain-information/', note: null } },
-  { name: 'Boreal',           slug: 'boreal',      lat: 39.331, lon: -120.348, site: 'https://www.rideboreal.com/winter',   lifts: 7,  runs: 30,  direct: { kind: 'powdr', apiUrl: 'https://api.rideboreal.com/api/v1/dor/drupal/lifts' }, parking: { reservations: false, url: 'https://www.rideboreal.com/explore/who-we-are/what-to-expect-br/parking/', note: null } },
-  { name: 'Diamond Peak',     slug: 'diamondpeak', lat: 39.254, lon: -119.914, site: 'https://www.diamondpeak.com/',        lifts: 6,  runs: 31, parking: { reservations: false, url: 'https://www.diamondpeak.com/visit/getting-here-parking/', note: null } },
-  { name: 'Homewood',         slug: 'homewood',    lat: 39.077, lon: -120.173, site: 'https://www.skihomewood.com/',       lifts: 7,  runs: 70, parking: { reservations: null, url: 'https://skihomewood.com/parking/', note: null } },
-  { name: 'Donner Ski Ranch', slug: 'donner',      lat: 39.323, lon: -120.338, site: 'https://www.donnerskiranch.com/',     lifts: 8,  runs: 52, parking: { reservations: false, url: 'https://www.donnerskiranch.com/pricing', note: null } },
-  { name: 'Soda Springs',     slug: 'sodasprings', lat: 39.318, lon: -120.385, site: 'https://www.skisodasprings.com/',     lifts: 6,  runs: 18,  direct: { kind: 'powdr', apiUrl: 'https://api.skisodasprings.com/api/v1/dor/drupal/lifts' }, parking: { reservations: false, url: 'https://www.skisodasprings.com/the-mountain/getting-here/directions/?page=1776', note: null } },
-  { name: 'Tahoe Donner',     slug: 'tahoedonner', lat: 39.367, lon: -120.272, site: 'https://www.tahoedonner.com/downhill-ski/', lifts: 5, runs: 0, parking: { reservations: false, url: 'https://www.tahoedonner.com/amenities/amenities/downhill-ski/mountain/parking-shuttles/', note: null } },
+  { name: 'Palisades Tahoe',  slug: 'palisades',   lat: 39.192, lon: -120.250, site: 'https://www.palisadestahoe.com',       lifts: 27, runs: 122, passes: ['ikon'], direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/palisades-tahoe.json' }, parking: { reservations: true, url: 'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program', note: 'weekends & holidays only' } },
+  { name: 'Heavenly',         slug: 'heavenly',    lat: 38.940, lon: -119.912, site: 'https://www.skiheavenly.com/',         lifts: 27, runs: 143, passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx', note: 'weekends & peak periods before noon, California Base Area' } },
+  { name: 'Northstar',        slug: 'northstar',   lat: 39.259, lon: -120.137, site: 'https://www.northstarcalifornia.com/', lifts: 20, runs: 130, passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here.aspx', note: 'weekends & peak periods' } },
+  { name: 'Kirkwood',         slug: 'kirkwood',    lat: 38.674, lon: -120.065, site: 'https://www.kirkwood.com/',           lifts: 13, runs: 58,  passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.kirkwood.com/explore-the-resort/about-the-resort/parking.aspx', note: 'weekends & peak days until noon' } },
+  { name: 'Sierra-at-Tahoe',  slug: 'sierra',      lat: 38.796, lon: -120.079, site: 'https://www.sierraattahoe.com/',      lifts: 13, runs: 41, passes: ['ikon', 'cali'], direct: { kind: 'html', parser: 'sierra', pageUrl: 'https://www.sierraattahoe.com/lifts-trails-grooming/' }, parking: { reservations: true, url: 'https://sierraattahoe.com/parking/', note: 'weekends & holidays until noon' } },
+  { name: 'Sugar Bowl',       slug: 'sugarbowl',   lat: 39.301, lon: -120.336, site: 'https://www.sugarbowl.com/',          lifts: 13, runs: 94, passes: [], direct: { kind: 'html', parser: 'sugarbowl', pageUrl: 'https://www.sugarbowl.com/conditions' }, parking: { reservations: false, url: 'https://www.sugarbowl.com/directions', note: null } },
+  { name: 'Mt. Rose',         slug: 'mtrose',      lat: 39.319, lon: -119.884, site: 'https://skirose.com/',               lifts: 8,  runs: 60, passes: [], direct: { kind: 'html', parser: 'mtrose', pageUrl: 'https://skirose.com/snow-report/' }, parking: { reservations: false, url: 'https://skirose.com/mountain-information/', note: null } },
+  { name: 'Boreal',           slug: 'boreal',      lat: 39.331, lon: -120.348, site: 'https://www.rideboreal.com/',        lifts: 7,  runs: 30,  passes: [], direct: { kind: 'powdr', apiUrl: 'https://api.rideboreal.com/api/v1/dor/drupal/lifts' }, parking: { reservations: false, url: 'https://www.rideboreal.com/explore/who-we-are/what-to-expect-br/parking/', note: null } },
+  { name: 'Diamond Peak',     slug: 'diamondpeak', lat: 39.254, lon: -119.914, site: 'https://www.diamondpeak.com/',        lifts: 7,  runs: 31, passes: [], direct: { kind: 'html', parser: 'diamondpeak', pageUrl: 'https://www.diamondpeak.com/the-mountain/mountain-report/' }, parking: { reservations: false, url: 'https://www.diamondpeak.com/visit/getting-here-parking/', note: null } },
+  { name: 'Homewood',         slug: 'homewood',    lat: 39.077, lon: -120.173, site: 'https://www.skihomewood.com/',       lifts: 7,  runs: 70, passes: [], direct: { kind: 'html', parser: 'homewood', pageUrl: 'https://skihomewood.com/snowreport/' }, parking: { reservations: null, url: 'https://skihomewood.com/parking/', note: null } },
+  { name: 'Donner Ski Ranch', slug: 'donner',      lat: 39.323, lon: -120.338, site: 'https://www.donnerskiranch.com/',     lifts: 8,  runs: 52, passes: ['indy'], direct: { kind: 'html', parser: 'donner', pageUrl: 'https://www.donnerskiranch.com/liftstatus' }, parking: { reservations: false, url: 'https://www.donnerskiranch.com/pricing', note: null } },
+  { name: 'Soda Springs',     slug: 'sodasprings', lat: 39.318, lon: -120.385, site: 'https://www.skisodasprings.com/',     lifts: 6,  runs: 18,  passes: [], direct: { kind: 'powdr', apiUrl: 'https://api.skisodasprings.com/api/v1/dor/drupal/lifts' }, parking: { reservations: false, url: 'https://www.skisodasprings.com/the-mountain/getting-here/directions/?page=1776', note: null } },
+  { name: 'Tahoe Donner',     slug: 'tahoedonner', lat: 39.367, lon: -120.272, site: 'https://www.tahoedonner.com/downhill-ski/', lifts: 5, runs: 0, passes: [], direct: { kind: 'html', parser: 'tahoedonner', pageUrl: 'https://www.tahoedonner.com/amenities/amenities/downhill-ski/trails-conditions/conditions/' }, parking: { reservations: false, url: 'https://www.tahoedonner.com/amenities/amenities/downhill-ski/mountain/parking-shuttles/', note: null } },
+  { name: 'Mammoth Mountain', slug: 'mammoth',     lat: 37.644, lon: -119.009, site: 'https://www.mammothmountain.com/',    lifts: 25, runs: 180, passes: ['ikon'], direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/mammoth.json' }, parking: { reservations: false, url: 'https://www.mammothmountain.com/discover-mammoth/getting-around/parking', note: null } },
+  { name: 'June Mountain',    slug: 'june',        lat: 37.754, lon: -119.076, site: 'https://www.junemountain.com/',       lifts: 7,  runs: 41, passes: ['ikon'], direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/june-mountain.json' }, parking: { reservations: false, url: 'https://www.junemountain.com/plan-your-trip/getting-here', note: null } },
+  { name: 'Bear Valley',      slug: 'bearvalley',  lat: 38.483, lon: -120.050, site: 'https://www.bearvalley.com/',         lifts: 9,  runs: 75, passes: ['indy', 'cali'], parking: { reservations: false, url: 'https://www.bearvalley.com/parking-shuttles', note: null } },
+  { name: 'China Peak',       slug: 'chinapeak',   lat: 37.226, lon: -119.158, site: 'https://www.skichinapeak.com/',       lifts: 9,  runs: 45, passes: ['indy', 'cali'], parking: { reservations: false, url: 'https://www.skichinapeak.com/preferred-parking', note: null } },
+  { name: 'Dodge Ridge',      slug: 'dodgeridge',  lat: 38.190, lon: -119.939, site: 'https://dodgeridge.com/',             lifts: 12, runs: 67, passes: ['indy', 'cali'], parking: { reservations: false, url: 'https://dodgeridge.com/preferred-parking/', note: null } },
+  { name: 'Mt. Shasta Ski Park', slug: 'mtshasta',  lat: 41.327, lon: -122.201, site: 'https://www.skipark.com/',            lifts: 6,  runs: 38, passes: ['indy', 'cali'], parking: { reservations: false, url: 'https://www.skipark.com/winter/directions-parking', note: null } },
 ];
 
 const HIGHWAYS = [
-  { id: 'i80',   label: 'I-80',   sub: 'Donner Pass · Sacramento to Reno',        route: 'I-80',   caltrans: 80 },
-  { id: 'us50',  label: 'US-50',  sub: 'Echo Summit · Sacramento to South Lake',  route: 'US-50',  caltrans: 50 },
-  { id: 'sr89',  label: 'SR-89',  sub: 'Tahoe City – South Lake Tahoe',          route: 'SR-89',  caltrans: 89 },
-  { id: 'sr267', label: 'SR-267', sub: 'Truckee – Kings Beach',                  route: 'SR-267', caltrans: 267 },
-  { id: 'sr28',  label: 'SR-28',  sub: 'North Shore · Tahoe City – Kings Beach', route: 'SR-28',  caltrans: 28 },
+  { id: 'i80',   label: 'I-80',   sub: 'Donner Pass · Sacramento to Reno',        route: 'I-80',   caltrans: 80,  district: '3' },
+  { id: 'us50',  label: 'US-50',  sub: 'Echo Summit · Sacramento to South Lake',  route: 'US-50',  caltrans: 50,  district: '3' },
+  { id: 'sr89',  label: 'SR-89',  sub: 'Tahoe City – South Lake Tahoe',          route: 'SR-89',  caltrans: 89,  district: '3' },
+  { id: 'sr267', label: 'SR-267', sub: 'Truckee – Kings Beach',                  route: 'SR-267', caltrans: 267, district: '3' },
+  { id: 'sr28',  label: 'SR-28',  sub: 'North Shore · Tahoe City – Kings Beach', route: 'SR-28',  caltrans: 28,  district: '3' },
+  /* District 9 (Eastern Sierra). US-395 is 500+ miles long, so its chain
+     controls are limited to lat 36.5–38.5 (Lone Pine → Bridgeport) — the
+     stretch a Mammoth/June skier actually drives. */
+  { id: 'us395', label: 'US-395', sub: 'Bishop – Mammoth Lakes – Bridgeport',    route: 'US-395', caltrans: 395, district: '9', latMin: 36.5, latMax: 38.5 },
+  { id: 'sr203', label: 'SR-203', sub: 'US-395 – Mammoth Lakes',                 route: 'SR-203', caltrans: 203, district: '9' },
+  { id: 'sr158', label: 'SR-158', sub: 'June Lake Loop',                          route: 'SR-158', caltrans: 158, district: '9' },
 ];
 
 /* NWS grid points resolved once (Dec 1, 2026) via api.weather.gov /points —
@@ -69,6 +105,8 @@ const PLACES = [
   { name: 'Palisades Tahoe',  lat: 39.19, lon: -120.25, nws: { office: 'REV', x: 27, y: 94 } },
   { name: 'Heavenly',         lat: 38.94, lon: -119.92, nws: { office: 'REV', x: 36, y: 81 } },
   { name: 'Kirkwood',         lat: 38.67, lon: -120.07, nws: { office: 'STO', x: 91, y: 63 } },
+  { name: 'Mammoth Lakes',    lat: 37.65, lon: -119.03, nws: { office: 'REV', x: 57, y: 18 } },
+  { name: 'June Lake',         lat: 37.88, lon: -119.07, nws: { office: 'REV', x: 57, y: 28 } },
 ];
 
 /* Chain-control severity: higher = more restrictive. */
@@ -118,11 +156,18 @@ async function fetchText(url, ms) {
   return r.text();
 }
 
-/* ---- Caltrans chain controls (CWWP2 District 3) ---- */
-function summarizeChainControls(ccData, route) {
+/* ---- Caltrans chain controls (CWWP2 Districts 3 and 9) ---- */
+/* latMin/latMax optionally restrict a long route (US-395) to the stretch
+   the dashboard covers; omit for short routes. */
+function summarizeChainControls(ccData, route, latMin, latMax) {
   const points = (ccData.data || [])
     .map((e) => e.cc)
-    .filter((c) => c && c.location && c.location.route === route);
+    .filter((c) => c && c.location && c.location.route === route)
+    .filter((c) => {
+      if (latMin == null || latMax == null) return true;
+      const lat = Number(c.location.latitude);
+      return Number.isFinite(lat) && lat >= latMin && lat <= latMax;
+    });
   if (!points.length) return null;
   // Dedupe by location + status; keep the most restrictive status per route.
   const seen = new Map();
@@ -152,15 +197,17 @@ function summarizeChainControls(ccData, route) {
   };
 }
 
-/* ---- Caltrans lane closures (CWWP2 District 3) ---- */
-function activeClosures(lcsData, route, nowEpoch) {
+/* ---- Caltrans lane closures (CWWP2 Districts 3 and 9) ---- */
+/* counties restricts closures to the corridors the dashboard covers:
+   Tahoe (Placer/Nevada/El Dorado) for District 3, Mono/Inyo for District 9. */
+function activeClosures(lcsData, route, counties, nowEpoch) {
   const out = [];
   for (const item of lcsData.data || []) {
     const lcs = item.lcs;
     if (!lcs || !lcs.location || !lcs.location.begin) continue;
     if (lcs.location.begin.beginRoute !== route) continue;
     const county = lcs.location.begin.beginCounty;
-    if (!['Placer', 'Nevada', 'El Dorado'].includes(county)) continue; // Tahoe corridors only
+    if (!counties.includes(county)) continue; // corridors only
     const ts = lcs.closure && lcs.closure.closureTimestamp;
     if (!ts) continue;
     const start = Number(ts.closureStartEpoch || 0);
@@ -237,11 +284,41 @@ async function fetchLiftie(resort) {
 }
 
 /* ---- Direct lift status (no Liftie) ---- */
-/* Alterra (Palisades): two-step. The resort's public mtnfeed JSON hands out
-   a bearer token + resort IDs; the mtnpowder feed then returns live lifts.
+/* Alterra (Palisades, Mammoth, June): two-step. The resort's public
+   mtnfeed JSON hands out a bearer token + resort IDs; the mtnpowder feed
+   then returns live lifts AND a resort-reported SnowReport (base range,
+   24h/storm/season snowfall, conditions text, current conditions).
    Status field is StatusEnglish ('open'/'closed'/'delayed'/holds...), with
    StatusIcon as fallback. Ported from NietoSkunk/ski-resort-lift-status
-   (src/liftstatus/apis/alterra.py). */
+   (src/liftstatus/apis/alterra.py). Snow fields verified live Dec 1, 2026
+   for all three resorts. */
+function numOrNull(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (s === '' || s === '--' || s.toLowerCase() === 'n/a') return null;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/* Resort-reported snow from the mtnpowder SnowReport. "--"/"N/A" become
+   null; 24h prefers the AllMountain figure, falling back to mid-mountain
+   then base. Returns null when nothing usable is reported. */
+function parseAlterraSnow(sr) {
+  if (!sr) return null;
+  const baseRangeRaw = sr.SnowBaseRangeIn != null ? String(sr.SnowBaseRangeIn).trim() : '';
+  const baseRange = baseRangeRaw !== '' && baseRangeRaw !== '--' ? baseRangeRaw : null;
+  const last24 = numOrNull(sr.AllMountain && sr.AllMountain.Last24HoursIn)
+    ?? numOrNull(sr.MidMountainArea && sr.MidMountainArea.Last24HoursIn)
+    ?? numOrNull(sr.BaseArea && sr.BaseArea.Last24HoursIn);
+  const storm = numOrNull(sr.StormTotalIn);
+  const season = numOrNull(sr.SeasonTotalIn);
+  const condRaw = sr.BaseConditions != null ? String(sr.BaseConditions).trim() : '';
+  const conditions = condRaw !== '' && condRaw !== '--' && condRaw.toLowerCase() !== 'n/a' ? condRaw : null;
+  const updated = sr.LastUpdate || null;
+  if (baseRange == null && last24 == null && storm == null && season == null && conditions == null) return null;
+  return { baseRangeIn: baseRange, last24In: last24, stormIn: storm, seasonIn: season, conditions, updated };
+}
+
 async function fetchAlterra(resort) {
   const feed = await fetchJSON(resort.direct.feedUrl, 5000);
   const token = feed.bearerToken;
@@ -262,7 +339,8 @@ async function fetchAlterra(resort) {
     }
   }
   if (!total) throw new Error('mtnpowder: no lifts listed');
-  return { liftsOpen: open, liftsTotal: total, status: open > 0 ? 'open' : 'closed' };
+  const sr = (data.Resorts.find((rz) => rz.SnowReport) || {}).SnowReport || null;
+  return { liftsOpen: open, liftsTotal: total, status: open > 0 ? 'open' : 'closed', snow: parseAlterraSnow(sr) };
 }
 
 /* Vail/Epic (Heavenly, Northstar, Kirkwood): the resort's own
@@ -305,6 +383,119 @@ async function fetchPowdr(resort) {
   return { liftsOpen: open, liftsTotal: lifts.length, status: open > 0 ? 'open' : 'closed' };
 }
 
+/* ---- Direct lift status from resort HTML pages (verified live Dec 1, 2026) ----
+   Seven resorts publish server-rendered status pages. Each parser returns
+   { liftsOpen, liftsTotal } or throws if the page shape changed; any parse
+   failure degrades to "status unavailable", never a guess. */
+function parseSierra(html) {
+  // WordPress <li class="... sierra_lift ..."> rows; the row text is
+  // "Lift Name open|closed" (extra section headings may follow the status
+  // word, so the FIRST open/closed wins). Live: 14 rows, 4 open (Dec 1, 2026).
+  const rows = [...html.matchAll(/<li[^>]*\bsierra_lift\b[^>]*>([\s\S]*?)<\/li>/gi)];
+  if (!rows.length) throw new Error('sierra: no lift rows');
+  let open = 0, total = 0;
+  for (const [, body] of rows) {
+    const txt = body.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = txt.match(/^(.+?)\s+(open|closed)\b/i);
+    if (!m) continue;
+    total++;
+    if (m[2].toLowerCase() === 'open') open++;
+  }
+  if (!total) throw new Error('sierra: no statuses');
+  return { liftsOpen: open, liftsTotal: total };
+}
+
+function parseMtRose(html) {
+  // Snow report: lift icons use class "lift-status-icon" (run icons use
+  // "report-icon"); the icon filename is open.svg / closed.svg and the alt
+  // is the lift name. Live: 7 lifts, 6 open.
+  const pairs = [...html.matchAll(/data-src="([^"]*(?:open|closed)\.svg)"[^>]*?class="lift-status-icon[^"]*"[^>]*?alt="([^"]+)"/gi)];
+  if (!pairs.length) throw new Error('mtrose: no lift icons');
+  let open = 0;
+  for (const [, icon] of pairs) if (/open\.svg/i.test(icon)) open++;
+  return { liftsOpen: open, liftsTotal: pairs.length };
+}
+
+function parseSugarBowl(html) {
+  // Conditions page: icon_lift_open.svg / icon_lift_closed.svg followed by
+  // the lift name in a txt_0001_conditions div. A lift can appear twice
+  // (desktop + mobile markup), so dedupe by name. Live: 12 lifts, 6 open.
+  const pairs = [...html.matchAll(/icon_lift_(open|closed)\.svg[\s\S]{0,600}?txt_0001_conditions">([^<]+)/gi)];
+  const seen = new Map();
+  for (const [, s, name] of pairs) if (!seen.has(name.trim())) seen.set(name.trim(), s);
+  if (!seen.size) throw new Error('sugarbowl: no lift rows');
+  let open = 0;
+  for (const s of seen.values()) if (s.toLowerCase() === 'open') open++;
+  return { liftsOpen: open, liftsTotal: seen.size };
+}
+
+function parseDiamondPeak(html) {
+  // Mountain report: each lift is a conditions__row--header row with a
+  // conditions__name (lift name + type) and a conditions__status word.
+  // The Terrain Parks header row is a section label, not a lift — skip it.
+  // Run rows are conditions__row--closed, not header rows.
+  // Live: 7 lifts, 0 open.
+  const rows = [...html.matchAll(/conditions__row--header">[\s\S]{0,500}?conditions__name">\s*([^<]+?)\s*<\/h3>[\s\S]{0,300}?conditions__status">\s*(open|closed)/gi)];
+  const lifts = rows.filter(([, name]) => !/^terrain parks$/i.test(name.trim()));
+  if (!lifts.length) throw new Error('diamondpeak: no lift rows');
+  let open = 0;
+  for (const [, , s] of lifts) if (s.toLowerCase() === 'open') open++;
+  return { liftsOpen: open, liftsTotal: lifts.length };
+}
+
+function parseDonner(html) {
+  // Squarespace /liftstatus page: plain "Name: Open|Closed" text lines.
+  // Live: 8 items (Chair 1–6, Ski Moving Carpet, Tubing Hill), 0 open.
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const pairs = [...text.matchAll(/([A-Za-z][A-Za-z0-9 .'-]{1,40}?)\s*:\s*(Open|Closed)/g)]
+    .filter(([, name]) => !/status|lift/i.test(name));
+  if (!pairs.length) throw new Error('donner: no lift lines');
+  let open = 0;
+  for (const [, , s] of pairs) if (s.toLowerCase() === 'open') open++;
+  return { liftsOpen: open, liftsTotal: pairs.length };
+}
+
+function parseHomewood(html) {
+  // Snow report stats block: "Open Lifts" + <div class="number">0/7</div>.
+  // Live: 0/7 (resort opens Dec 11, 2026).
+  const m = html.match(/Open Lifts[\s\S]{0,500}?<div class="number">\s*(\d+)\s*\/\s*(\d+)\s*<\/div>/i);
+  if (!m) throw new Error('homewood: no open-lifts stat');
+  return { liftsOpen: Number(m[1]), liftsTotal: Number(m[2]) };
+}
+
+function parseTahoeDonner(html) {
+  // Conditions page: the LIFT STATUS table (an <h2> heading + <table>) has
+  // one row per lift with an icon (fa-check-circle = open,
+  // fa-times-circle = closed, fa-clock-o = scheduled). The legend above
+  // the table uses the same icons, and the grooming table below has its
+  // own icons, so the parse is scoped to the LIFT STATUS table only.
+  // Live: 5 lifts, 0 open.
+  const h = html.search(/<h2[^>]*>\s*LIFT STATUS\s*<\/h2>/i);
+  if (h < 0) throw new Error('tahoedonner: no LIFT STATUS heading');
+  const tStart = html.indexOf('<table', h);
+  if (tStart < 0) throw new Error('tahoedonner: no LIFT STATUS table');
+  const tEnd = html.indexOf('</table>', tStart);
+  const seg = tEnd >= 0 ? html.slice(tStart, tEnd) : html.slice(tStart);
+  const icons = [...seg.matchAll(/fa-(check-circle|times-circle|clock)/gi)];
+  if (!icons.length) throw new Error('tahoedonner: no lift icons');
+  let open = 0;
+  for (const [, k] of icons) if (k.toLowerCase() === 'check-circle') open++;
+  return { liftsOpen: open, liftsTotal: icons.length };
+}
+
+async function fetchHtmlLift(resort) {
+  const html = await fetchText(resort.direct.pageUrl, 8000);
+  const parsers = {
+    sierra: parseSierra, sugarbowl: parseSugarBowl, mtrose: parseMtRose,
+    diamondpeak: parseDiamondPeak, donner: parseDonner,
+    homewood: parseHomewood, tahoedonner: parseTahoeDonner,
+  };
+  const parse = parsers[resort.direct.parser];
+  if (!parse) throw new Error('html: unknown parser ' + resort.direct.parser);
+  const r = parse(html);
+  return { liftsOpen: r.liftsOpen, liftsTotal: r.liftsTotal, status: r.liftsOpen > 0 ? 'open' : 'closed' };
+}
+
 /* Try the resort's direct source; returns null on any failure so the caller
    can fall back to Liftie. Never guesses. */
 async function fetchDirectLift(resort) {
@@ -313,20 +504,25 @@ async function fetchDirectLift(resort) {
     if (resort.direct.kind === 'alterra') r = await fetchAlterra(resort);
     else if (resort.direct.kind === 'epic') r = await fetchEpic(resort);
     else if (resort.direct.kind === 'powdr') r = await fetchPowdr(resort);
+    else if (resort.direct.kind === 'html') r = await fetchHtmlLift(resort);
     else return null;
-    return { ...resort, liftsOpen: r.liftsOpen, runsOpen: null, status: r.status, source: 'direct' };
+    return { ...resort, liftsOpen: r.liftsOpen, runsOpen: null, status: r.status, source: 'direct', snow: r.snow || null };
   } catch (e) {
     return null;
   }
 }
 
-/* Direct source first for the 6 resorts that have one; Liftie fallback for
-   them and the only source for the other 7. `source` is 'direct', 'liftie',
-   or 'unavailable'. */
+/* Direct source first for the 15 resorts that have one. Liftie is attempted
+   ONLY for resorts with no direct source (Bear Valley, China Peak, Dodge
+   Ridge, Mt. Shasta): Liftie is bot-blocked from the Worker, so falling
+   back to it after a failed direct fetch only burns subrequests. If Liftie
+   ever unblocks, re-enable the fallback here. `source` is 'direct',
+   'liftie', or 'unavailable'. */
 async function fetchResortLift(resort) {
   if (resort.direct) {
     const d = await fetchDirectLift(resort);
     if (d) return d;
+    return { ...resort, status: 'unknown', liftsOpen: null, runsOpen: null, source: 'unavailable' };
   }
   const l = await fetchLiftie(resort);
   if (l.status !== 'unknown') return { ...l, source: 'liftie' };
@@ -497,9 +693,11 @@ async function buildConditions() {
   const nowEpoch = Math.floor(Date.now() / 1000);
   const meteoLocs = PLACES.concat(RESORTS.map((r) => ({ name: r.name, lat: r.lat, lon: r.lon })));
 
-  const [cc, lcs, meteo, meteoHourly, nwsList, roadNotes, resortLifts] = await Promise.all([
+  const [cc3, cc9, lcs3, lcs9, meteo, meteoHourly, nwsList, roadNotes, resortLifts] = await Promise.all([
     fetchJSON('https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json', 8000).catch(() => null),
+    fetchJSON('https://cwwp2.dot.ca.gov/data/d9/cc/ccStatusD09.json', 8000).catch(() => null),
     fetchJSON('https://cwwp2.dot.ca.gov/data/d3/lcs/lcsStatusD03.json', 10000).catch(() => null),
+    fetchJSON('https://cwwp2.dot.ca.gov/data/d9/lcs/lcsStatusD09.json', 10000).catch(() => null),
     fetchJSON(meteoURL(meteoLocs), 12000).catch(() => null),
     fetchJSON(meteoHourlyURL(PLACES), 12000).catch(() => null),
     Promise.all(PLACES.map((p) => fetchNWS(p).catch(() => null))),
@@ -508,10 +706,15 @@ async function buildConditions() {
         .then(extractRoadNotes).catch(() => null))),
     Promise.all(RESORTS.map(fetchResortLift)),
   ]);
+  const ccByDistrict = { '3': cc3, '9': cc9 };
+  const lcsByDistrict = { '3': lcs3, '9': lcs9 };
 
   const roads = HIGHWAYS.map((h, i) => {
-    const summary = cc ? summarizeChainControls(cc, h.route) : null;
-    const closures = lcs ? activeClosures(lcs, h.route, nowEpoch) : [];
+    const cc = ccByDistrict[h.district];
+    const lcs = lcsByDistrict[h.district];
+    const summary = cc ? summarizeChainControls(cc, h.route, h.latMin, h.latMax) : null;
+    const counties = h.district === '9' ? ['Mono', 'Inyo'] : ['Placer', 'Nevada', 'El Dorado'];
+    const closures = lcs ? activeClosures(lcs, h.route, counties, nowEpoch) : [];
     const fullClosure = closures.some((c) => c.full);
     let badge = 'unknown', badgeLabel = 'Status unavailable', detail = '';
     if (fullClosure) {
@@ -587,6 +790,8 @@ async function buildConditions() {
     liftsOpen: r.liftsOpen, runsOpen: r.runsOpen,
     status: r.status,
     source: r.source,
+    passes: r.passes || [],
+    snow: r.snow || null,
     parking: r.parking || { reservations: null, url: null, note: null },
     statusNote: r.status === 'unknown' ? 'Live lift status unavailable — check the resort site.' : null,
   }));
@@ -601,8 +806,8 @@ async function buildConditions() {
     weather: PLACES.map((p) => wxByName[p.name]).filter(Boolean),
     resortWx: wxByName,
     sources: {
-      chainControls: cc ? 'live' : 'unavailable',
-      laneClosures: lcs ? 'live' : 'unavailable',
+      chainControls: (cc3 || cc9) ? 'live' : 'unavailable',
+      laneClosures: (lcs3 || lcs9) ? 'live' : 'unavailable',
       liftie: resortLifts.some((r) => r.source === 'liftie') ? 'live' : 'unavailable',
       directLifts: directCount,
       nws: nwsCount ? 'live' : 'unavailable',
