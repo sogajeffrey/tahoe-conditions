@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Tahoe Conditions — Roads, Resorts &amp; Snow</title>
 <meta name="description" content="Live Tahoe conditions: Caltrans chain controls and closures for I-80, US-50, SR-89, SR-267 and SR-28, ski resort lift status, and the snow forecast." />
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231e40af'/><polygon points='8,48 26,18 44,48' fill='%23dbeafe'/><polygon points='26,18 19,30 23,28 26,32 29,27 33,30' fill='%23ffffff'/><polygon points='22,54 42,24 62,54' fill='%23dbeafe'/><polygon points='42,24 34,37 39,34 42,38 46,34 50,37' fill='%23ffffff'/></svg>" />
+<meta name="theme-color" content="#1e40af" />
 <style>
   :root{
     --bg:#0b1526; --bg2:#0e1d33; --card:#13233c; --card2:#16294a; --line:#22395c;
@@ -61,17 +63,20 @@
   .snowline{font-size:13.5px;color:var(--ink2)}
   .snowline b{color:var(--blue)}
   /* weather */
-  .wx-day{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px}
+  .wx-card{grid-column:1/-1}
+  .wx-day{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:10px}
   .wx-cell{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;text-align:center}
   .wx-cell .d{font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
   .wx-cell .t{font-size:15px;font-weight:700;margin-top:2px}
   .wx-cell .s{font-size:13px;color:var(--blue);font-weight:700}
   .wx-cell .w{font-size:12px;color:var(--ink2)}
+  .wx-cell .r{font-size:12px;color:var(--ink2)}
   .wx-now{font-size:14px;color:var(--ink2);margin-top:8px}
   .wx-now b{color:var(--ink)}
   footer{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:13px;color:var(--ink3)}
   footer p{margin:6px 0}
   .err{background:var(--red-bg);border:1px solid #5a2226;color:#ffb4b2;border-radius:10px;padding:12px 14px;font-size:14px}
+  @media (max-width:900px){ .wx-day{grid-template-columns:repeat(4,1fr)} }
   @media (max-width:560px){ h1{font-size:25px} .wx-day{grid-template-columns:1fr 1fr} }
 </style>
 </head>
@@ -101,12 +106,12 @@
 
   <section id="weather-sec">
     <h2>🌨️ Weather &amp; snow forecast</h2>
-    <p class="sec-sub">Today + next 3 days. Snow in inches, temperatures in °F, wind in mph. Forecast: Open-Meteo.</p>
+    <p class="sec-sub">Today + next 6 days. Snow in inches, temperatures in °F, wind in mph. Headline snowfall: National Weather Service. Model range, snow level &amp; day/night split: Open-Meteo.</p>
     <div class="grid" id="weather"></div>
   </section>
 
   <footer>
-    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Liftie (resort lift status) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts) · Open-Meteo (forecast). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
+    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Vail resorts, POWDR resorts) with Liftie as fallback · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
     <p>Road status can change fast in a storm. Always confirm with <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> or 1-800-427-7623 before you leave. Chains: R-1 = chains except cars/light trucks with snow tires (must still carry chains) · R-2 = chains except 4WD/AWD with snow tires on all four wheels · R-3 = chains on all vehicles, no exceptions.</p>
     <p>Built for <a href="https://tahoe.jeffventures.org/">tahoe.jeffventures.org</a> · <a href="https://www.jeffventures.org/">JeffVentures</a></p>
   </footer>
@@ -221,26 +226,47 @@ function resortCard(r, wx) {
     : r.status === "closed" ? ["closed", "Closed"] : ["unknown", "Status unavailable"];
   const lifts = (r.liftsOpen != null) ? `<b>${r.liftsOpen}/${r.liftsTotal}</b> lifts open` : `<b>${r.liftsTotal}</b> lifts`;
   const runs = (r.runsOpen != null && r.runsTotal) ? `<b>${r.runsOpen}/${r.runsTotal}</b> runs open` : (r.runsTotal ? `<b>${r.runsTotal}</b> runs` : "");
-  const snow = wx && wx.days ? wx.days.slice(0, 3).map((d) =>
-    `${fmtDay(d.date).split(",")[0]} <b>${d.snowIn.toFixed(1)}″</b>`).join(" · ") : "";
+  const snow = wx && wx.days ? wx.days.slice(0, 3).map((d) => {
+    let s = `${fmtDay(d.date).split(",")[0]} <b>${d.snowIn.toFixed(1)}″</b>`;
+    if (d.snowLo != null && d.snowHi != null && d.snowHi - d.snowLo >= 1) s += ` (${d.snowLo.toFixed(1)}–${d.snowHi.toFixed(1)}″)`;
+    return s;
+  }).join(" · ") : "";
+  const src = r.source === "direct" ? `<p class="note">Lift status via resort</p>` : "";
+  const park = r.parking && r.parking.reservations
+    ? `<p class="note">🅿️ <b>Parking reservations needed${r.parking.note ? ` — ${esc(r.parking.note)}` : ""}</b>${r.parking.url ? ` · <a href="${esc(r.parking.url)}" target="_blank" rel="noopener">Reserve parking</a>` : ""}</p>`
+    : "";
   return `<article class="card resort">
     <div class="resort-top"><h3><a href="${esc(r.site)}" target="_blank" rel="noopener">${esc(r.name)}</a></h3>
     <span class="badge ${badge[0]}">${badge[1]}</span></div>
     <div class="stats"><span>${lifts}</span><span>${runs}</span></div>
     ${snow ? `<div class="snowline">Snow: ${snow}</div>` : ""}
+    ${src}${park}
     ${r.statusNote ? `<p class="note">${esc(r.statusNote)}</p>` : ""}
   </article>`;
 }
 
 function weatherCard(w) {
-  const cells = w.days.map((d, i) => `<div class="wx-cell">
+  const fmt1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+  const fmtFt = (ft) => `${Math.round(ft).toLocaleString("en-US")}′`;
+  const cells = w.days.map((d, i) => {
+    const range = (d.snowLo != null && d.snowHi != null && d.snowHi - d.snowLo >= 0.5)
+      ? `<div class="r">models ${fmt1(d.snowLo)}–${fmt1(d.snowHi)}″</div>` : "";
+    const level = d.snowLevelFt != null ? `<div class="w">snow level ${fmtFt(d.snowLevelFt)}</div>` : "";
+    const split = (d.snowDay != null && d.snowNight != null && (d.snowDay + d.snowNight) > 0)
+      ? `<div class="w">day ${fmt1(d.snowDay)}″ · night ${fmt1(d.snowNight)}″</div>` : "";
+    const hi = d.hiF == null ? "—" : d.hiF;
+    const lo = d.loF == null ? "—" : d.loF;
+    const wind = d.windMph == null ? "—" : d.windMph;
+    return `<div class="wx-cell">
     <div class="d">${i === 0 ? "Today" : fmtDay(d.date).split(",")[0]}</div>
-    <div class="t">${d.hiF}° / ${d.loF}°</div>
+    <div class="t">${hi}° / ${lo}°</div>
     <div class="s">${d.snowIn.toFixed(1)}″ snow</div>
-    <div class="w">wind ${d.windMph} mph</div>
-  </div>`).join("");
-  const now = w.current ? `<p class="wx-now">Now: <b>${w.current.tempF}°F</b> · wind ${w.current.windMph} mph${w.current.snowIn ? " · snow " + w.current.snowIn.toFixed(1) + "″/hr" : ""}</p>` : "";
-  return `<article class="card"><h3>${esc(w.name)}</h3>${now}<div class="wx-day">${cells}</div></article>`;
+    ${range}${level}${split}
+    <div class="w">wind ${wind} mph</div>
+  </div>`;
+  }).join("");
+  const now = w.current ? `<p class="wx-now">Now: <b>${w.current.tempF}°F</b> · wind ${w.current.windMph == null ? "—" : w.current.windMph} mph${w.current.snowIn ? " · snow " + w.current.snowIn.toFixed(1) + "″/hr" : ""}</p>` : "";
+  return `<article class="card wx-card"><h3>${esc(w.name)}</h3>${now}<div class="wx-day">${cells}</div></article>`;
 }
 
 /* ---------- data loading ---------- */
@@ -250,25 +276,44 @@ function openMeteoURL(locs) {
   return "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
     "&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,wind_speed_10m_max" +
     "&current=temperature_2m,wind_speed_10m,snowfall" +
-    "&timezone=America%2FLos_Angeles&forecast_days=4" +
-    "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch";
+    "&timezone=America%2FLos_Angeles&forecast_days=7" +
+    "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch" +
+    "&models=best_match,gfs_seamless,ecmwf_ifs025,icon_seamless";
+}
+
+const OM_MODELS = ["best_match", "gfs_seamless", "ecmwf_ifs025", "icon_seamless"];
+function modelVal(d, base, model, j) {
+  const v = d[base + "_" + model] && d[base + "_" + model][j];
+  return v == null ? null : v;
 }
 
 function normalizeMeteo(raw, locs) {
   const arr = Array.isArray(raw) ? raw : [raw];
   return arr.map((r, i) => {
     const d = r.daily || {};
-    const days = (d.time || []).map((t, j) => ({
-      date: t,
-      hiF: Math.round(d.temperature_2m_max[j]),
-      loF: Math.round(d.temperature_2m_min[j]),
-      snowIn: d.snowfall_sum[j] || 0,
-      windMph: Math.round(d.wind_speed_10m_max[j] || 0),
-    }));
+    const days = (d.time || []).map((t, j) => {
+      const snows = OM_MODELS.map((m) => modelVal(d, "snowfall_sum", m, j)).filter((v) => v != null);
+      const hi = modelVal(d, "temperature_2m_max", "best_match", j) ?? modelVal(d, "temperature_2m_max", "gfs_seamless", j);
+      const lo = modelVal(d, "temperature_2m_min", "best_match", j) ?? modelVal(d, "temperature_2m_min", "gfs_seamless", j);
+      const wind = modelVal(d, "wind_speed_10m_max", "best_match", j) ?? modelVal(d, "wind_speed_10m_max", "gfs_seamless", j);
+      const snowIn = modelVal(d, "snowfall_sum", "best_match", j) ?? (snows.length ? snows[0] : 0);
+      return {
+        date: t,
+        hiF: hi == null ? null : Math.round(hi),
+        loF: lo == null ? null : Math.round(lo),
+        snowIn: Math.round((snowIn || 0) * 10) / 10,
+        snowLo: snows.length ? Math.round(Math.min.apply(null, snows) * 10) / 10 : null,
+        snowHi: snows.length ? Math.round(Math.max.apply(null, snows) * 10) / 10 : null,
+        windMph: wind == null ? null : Math.round(wind),
+      };
+    });
     const c = r.current || {};
+    const temp = c.temperature_2m ?? c.temperature_2m_best_match ?? null;
+    const wind = c.wind_speed_10m ?? c.wind_speed_10m_best_match ?? null;
+    const snow = c.snowfall ?? c.snowfall_best_match ?? null;
     return {
       name: locs[i].name,
-      current: c.temperature_2m != null ? {tempF: Math.round(c.temperature_2m), windMph: Math.round(c.wind_speed_10m || 0), snowIn: c.snowfall || 0} : null,
+      current: temp != null ? {tempF: Math.round(temp), windMph: wind == null ? null : Math.round(wind), snowIn: snow || 0} : null,
       days,
     };
   });
