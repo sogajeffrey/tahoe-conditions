@@ -28,6 +28,8 @@
   .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;font-size:13px;color:var(--ink3)}
   .pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);
     border-radius:999px;padding:5px 11px;color:var(--ink2)}
+  a.pill{text-decoration:none}
+  a.pill:hover{background:var(--card2)}
   .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
   .pill.live .dot{background:var(--green);box-shadow:0 0 0 3px rgba(52,199,123,.25)}
   .pill.sample .dot{background:var(--amber)}
@@ -98,6 +100,7 @@
       <span class="pill" id="live-pill"><span class="dot"></span><span id="live-text">Loading…</span></span>
       <span class="pill">Updated <b id="updated" style="color:var(--ink2);font-weight:600">—</b></span>
       <button id="refresh" type="button">↻ Refresh</button>
+      <a class="pill" href="https://www.youtube.com/@jeffventures25" target="_blank" rel="noopener">▶ YouTube</a>
     </div>
   </header>
 
