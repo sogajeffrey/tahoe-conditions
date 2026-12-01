@@ -73,6 +73,16 @@
     border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600}
   .chip:hover{background:var(--card2)}
   .chip.active{background:var(--blue);color:#0b1526;border-color:var(--blue)}
+  /* pinning — part of the portable pin block (see PIN_KEY in the script) */
+  .pin-btn{background:transparent;border:1px solid var(--line);border-radius:999px;
+    padding:2px 9px;font-size:13px;line-height:1.5;color:var(--ink3);flex:0 0 auto}
+  .pin-btn:hover{background:var(--card2);color:var(--ink)}
+  .pin-btn.on{color:var(--blue);border-color:var(--blue);background:rgba(124,196,255,.08)}
+  .pin-tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.03em;
+    border:1px solid var(--blue);border-radius:999px;padding:2px 8px;color:var(--blue);
+    background:rgba(124,196,255,.08);margin-top:8px}
+  .card-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+  .resort-side{display:flex;gap:6px;align-items:flex-start;flex:0 0 auto}
   /* weather */
   .wx-card{grid-column:1/-1}
   .wx-day{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:10px}
@@ -262,8 +272,11 @@ function roadCard(hwy, road) {
   const notes = road && road.notes ? `<p class="note">${esc(road.notes)}</p>` : "";
   const sample = road && road.sample ? `<p class="note">Sample data from ${esc(road.sample)} — deploy the Worker for live updates.</p>` : "";
   const cars = road && road.carRule ? `<p class="detail">🚗 <b>Cars:</b> ${esc(road.carRule)}</p>` : "";
+  const pinned = isRoadPinned(hwy.id);
   return `<article class="card">
-    <h3>${esc(hwy.label)}</h3><div class="where">${esc(hwy.sub)}</div>
+    <div class="card-head"><div><h3>${esc(hwy.label)}</h3><div class="where">${esc(hwy.sub)}</div></div>
+    <button type="button" class="pin-btn${pinned ? " on" : ""}" data-pin-road="${esc(hwy.id)}" aria-pressed="${pinned}" title="${pinned ? "Unpin this highway" : "Pin this highway"}">📌</button></div>
+    ${pinned ? `<span class="pin-tag">📌 Pinned</span>` : ""}
     <span class="badge ${esc(badge)}">${esc(label)}</span>
     ${cars}
     <p class="detail">${esc(detail)}</p>${closures}${notes}${sample}
@@ -301,9 +314,11 @@ function resortCard(r, wx) {
   const note = r.status === "unknown" && r.site
     ? `<p class="note">Live lift status unavailable — <a href="${esc(r.site)}" target="_blank" rel="noopener">check the resort site</a>.</p>`
     : (r.statusNote ? `<p class="note">${esc(r.statusNote)}</p>` : "");
+  const pinned = isResortPinned(r.name);
   return `<article class="card resort">
     <div class="resort-top"><h3><a href="${esc(r.site)}" target="_blank" rel="noopener">${esc(r.name)}</a></h3>
-    <span class="badge ${badge[0]}">${badge[1]}</span></div>
+    <span class="resort-side"><span class="badge ${badge[0]}">${badge[1]}</span><button type="button" class="pin-btn${pinned ? " on" : ""}" data-pin-resort="${esc(r.name)}" aria-pressed="${pinned}" title="${pinned ? "Unpin this resort" : "Pin this resort"}">📌</button></span></div>
+    ${pinned ? `<span class="pin-tag">📌 Pinned</span>` : ""}
     ${badges ? `<div class="pass-badges">${badges}</div>` : ""}
     <div class="stats"><span>${lifts}</span><span>${runs}</span></div>
     ${resortSnow}
@@ -421,6 +436,58 @@ async function loadDirect() {
 /* ---------- pass filter (single-select; "all" is the default) ---------- */
 let currentData = null;
 let activePass = "all";
+
+/* ===== Pinnable cards — PORTABLE BLOCK =====
+   Drop-in pinning for the conditions sites (Tahoe, Utah, Colorado,
+   Canada, Japan, Ice Coast). Integration points in this file:
+     1. CSS: the .pin-btn / .pin-tag / .card-head / .resort-side rules
+        (in the <style> block, marked "pinning").
+     2. Card markup: roadCard() and resortCard() render the pin button
+        and the "Pinned" tag (they call isRoadPinned/isResortPinned).
+     3. Ordering: renderRoads() and renderResorts() sort pinned first.
+     4. Listeners: the two delegated click handlers at the end of the
+        script (attached once; cards re-render on every data load).
+   Pins are keyed by resort NAME and highway ID — both are stable on
+   every conditions site. The only per-site value is PIN_KEY below:
+   localStorage is per-origin, so the same key name is safe on every
+   subdomain; keep the "<site>-pinned-v1" pattern or use one shared
+   name — either way there are no collisions. */
+const PIN_KEY = "tahoe-pinned-v1";
+function readPins() {
+  try {
+    const raw = window.localStorage && localStorage.getItem(PIN_KEY);
+    if (!raw) return {resorts: [], roads: []};
+    const p = JSON.parse(raw);
+    return {
+      resorts: Array.isArray(p && p.resorts) ? p.resorts.filter((x) => typeof x === "string") : [],
+      roads: Array.isArray(p && p.roads) ? p.roads.filter((x) => typeof x === "string") : [],
+    };
+  } catch (e) { return {resorts: [], roads: []}; }
+}
+function writePins() {
+  try { if (window.localStorage) localStorage.setItem(PIN_KEY, JSON.stringify(pinned)); }
+  catch (e) { /* localStorage unavailable — pins work for this session only */ }
+}
+/* localStorage is deliberately used instead of cookies: pins are a pure
+   display preference and should not be sent to the server on every
+   request. If localStorage is unavailable (private mode, etc.),
+   readPins/writePins fail silently and pinning still works in-session. */
+let pinned = readPins();
+const isResortPinned = (name) => pinned.resorts.indexOf(name) !== -1;
+const isRoadPinned = (id) => pinned.roads.indexOf(id) !== -1;
+function toggleResortPin(name) {
+  const i = pinned.resorts.indexOf(name);
+  if (i === -1) pinned.resorts.push(name); else pinned.resorts.splice(i, 1);
+  writePins();
+  renderResorts();
+}
+function toggleRoadPin(id) {
+  const i = pinned.roads.indexOf(id);
+  if (i === -1) pinned.roads.push(id); else pinned.roads.splice(i, 1);
+  writePins();
+  renderRoads();
+}
+
 const PASS_CHIPS = ["all", "ikon", "epic", "indy", "cali", "independent"];
 
 function passCounts(resorts) {
@@ -484,10 +551,23 @@ function renderWeather() {
 
 function renderResorts() {
   const resorts = (currentData && currentData.resorts) || [];
-  const shown = activePass === "all" ? resorts
+  const shown = activePass === "all" ? resorts.slice()
     : activePass === "independent" ? resorts.filter((r) => !(r.passes || []).length)
     : resorts.filter((r) => (r.passes || []).includes(activePass));
+  /* Pins float to the top but still respect the active pass filter
+     (filtering happens above, so a pinned resort on another pass
+     stays hidden, like any other card). Sort is stable: original
+     order is kept within the pinned and unpinned groups. */
+  shown.sort((a, b) => (isResortPinned(b.name) ? 1 : 0) - (isResortPinned(a.name) ? 1 : 0));
   $("resorts").innerHTML = shown.map((r) => resortCard(r, currentData.resortWx ? currentData.resortWx[r.name] : null)).join("");
+}
+
+function renderRoads() {
+  const ordered = HIGHWAYS.slice().sort((a, b) => (isRoadPinned(b.id) ? 1 : 0) - (isRoadPinned(a.id) ? 1 : 0));
+  $("roads").innerHTML = ordered.map((h) => {
+    const road = (currentData.roads || []).find((r) => r.id === h.id);
+    return roadCard(h, road);
+  }).join("");
 }
 
 function render(data) {
@@ -501,10 +581,7 @@ function render(data) {
     pill.classList.add("sample"); pill.classList.remove("live");
     $("live-text").textContent = "Preview mode — weather live, roads sampled";
   }
-  $("roads").innerHTML = HIGHWAYS.map((h) => {
-    const road = (data.roads || []).find((r) => r.id === h.id);
-    return roadCard(h, road);
-  }).join("");
+  renderRoads();
   renderChips();
   renderWxChips();
   renderResorts();
@@ -531,6 +608,17 @@ async function load() {
     }
   }
 }
+
+/* Pin toggles are delegated: cards are re-rendered on every data load,
+   so one listener per grid survives re-renders. */
+$("roads").addEventListener("click", (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest("[data-pin-road]") : null;
+  if (btn) toggleRoadPin(btn.getAttribute("data-pin-road"));
+});
+$("resorts").addEventListener("click", (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest("[data-pin-resort]") : null;
+  if (btn) toggleResortPin(btn.getAttribute("data-pin-resort"));
+});
 
 $("refresh").addEventListener("click", load);
 load();
