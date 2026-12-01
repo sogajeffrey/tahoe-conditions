@@ -136,7 +136,7 @@
   </section>
 
   <footer>
-    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Mammoth &amp; June via Alterra; Vail resorts via their status pages; POWDR resorts via API; Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak, Homewood, Donner Ski Ranch &amp; Tahoe Donner via their own status pages) with Liftie as fallback for resorts with no direct source · Resort-reported snow (base, 24h, season) from Alterra's feed for Palisades, Mammoth &amp; June · Season-pass affiliations verified against the official Ikon, Epic, Indy Pass &amp; Cali Pass rosters (Dec 1, 2026) · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
+    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Mammoth &amp; June via Alterra; Vail resorts via their status pages; POWDR resorts via API; Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak, Homewood, Donner Ski Ranch &amp; Tahoe Donner via their own status pages) · Resort-reported snow (base, 24h, season) from Alterra's feed for Palisades, Mammoth &amp; June · Season-pass affiliations verified against the official Ikon, Epic, Indy Pass &amp; Cali Pass rosters (Dec 1, 2026) · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
     <p>Road status can change fast in a storm. Always confirm with <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> or 1-800-427-7623 before you leave. Chains: R-1 = chains except cars/light trucks with snow tires (must still carry chains) · R-2 = chains except 4WD/AWD with snow tires on all four wheels · R-3 = chains on all vehicles, no exceptions.</p>
     <p>Built for <a href="https://tahoe.jeffventures.org/">tahoe.jeffventures.org</a> · <a href="https://www.jeffventures.org/">JeffVentures</a></p>
   </footer>
@@ -184,6 +184,7 @@ const HIGHWAYS = [
   {id:"us395", label:"US-395", sub:"Bishop – Mammoth Lakes – Bridgeport", route:"US-395", caltrans:395},
   {id:"sr203", label:"SR-203", sub:"US-395 – Mammoth Lakes",         route:"SR-203", caltrans:203},
   {id:"sr158", label:"SR-158", sub:"June Lake Loop",                  route:"SR-158", caltrans:158},
+  {id:"sr88",  label:"SR-88",  sub:"Carson Pass · Jackson – Kirkwood", route:"SR-88",  caltrans:88},
 ];
 const PLACES = [
   {name:"Truckee", lat:39.32, lon:-120.18},
@@ -422,7 +423,7 @@ async function loadDirect() {
     name: r.name, site: r.site, liftsTotal: r.lifts, runsTotal: r.runs,
     liftsOpen: null, runsOpen: null, status: "unknown", passes: r.passes || [],
     snow: null,
-    statusNote: "Live lift status needs the Worker (Liftie) — check the resort site.",
+    statusNote: "Live lift status needs the Worker — check the resort site.",
   }));
   return {
     updatedAt: new Date().toISOString(),

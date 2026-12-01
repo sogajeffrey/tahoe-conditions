@@ -3,20 +3,20 @@
  *
  * Serves the Tahoe conditions dashboard (static files from ./public via the
  * ASSETS binding) and provides /api/conditions, which aggregates live data:
- *   - Caltrans CWWP2 chain-control feed (Districts 3 and 9) — R-0/R-1/R-2/R-3, truck screening
- *   - Caltrans CWWP2 lane-closure feed (Districts 3 and 9) — active closures on the routes
+ *   - Caltrans CWWP2 chain-control feed (Districts 3, 9 and 10) — R-0/R-1/R-2/R-3, truck screening
+ *   - Caltrans CWWP2 lane-closure feed (Districts 3, 9 and 10) — active closures on the routes
  *   - Caltrans roadscell.php text conditions per highway
  *   - Lift status: direct from the resort where available — Palisades,
  *     Mammoth and June via Alterra's mtnpowder feed, Heavenly/Northstar/
  *     Kirkwood via Vail's own status pages, Boreal/Soda Springs via
  *     POWDR's JSON API, and 7 more via each resort's own server-rendered
  *     status page (Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak,
- *     Homewood, Donner Ski Ranch, Tahoe Donner). Liftie (liftie.info) is
- *     attempted ONLY for resorts with no direct source (Bear Valley,
- *     China Peak, Dodge Ridge, Mt. Shasta Ski Park) — it is bot-blocked
- *     from the Worker, so falling back to it after a failed direct fetch
- *     would only burn subrequests. Failures degrade to "status
- *     unavailable", never a guess.
+ *     Homewood, Donner Ski Ranch, Tahoe Donner). The 4 resorts with no
+ *     direct source (Bear Valley, China Peak, Dodge Ridge, Mt. Shasta Ski
+ *     Park) have no live lift source: Liftie (liftie.info) is bot-blocked
+ *     from the Worker (verified Dec 1, 2026 — every attempt 403s), so it
+ *     is not attempted. Failures degrade to "status unavailable", never
+ *     a guess.
  *   - Forecast: NWS (api.weather.gov) snowfall/temps/wind for the 7 places
  *     (human-adjusted, 2.5 km grid) as the headline, plus Open-Meteo
  *     multi-model (best_match, GFS, ECMWF IFS, ICON) for the snowfall range,
@@ -34,12 +34,14 @@
  *     snow line rather than a guess.
  *
  * No API keys. Response is cached 5 minutes (Cache API + Cache-Control).
- * Free-tier budget: one /api/conditions call makes ~43 upstream fetches
- * (22 lift/status + 7 NWS + 8 roadscell + 4 CWWP2 + 2 Open-Meteo),
- * under the 50 subrequest/request limit. Typical and worst case are the
- * same: a failed direct lift source returns "unavailable" without a
- * Liftie retry (see above) — except one retry each for the Alterra and
- * POWDR feeds (worst case 43 + 5 = 48, still under 50).
+ * Free-tier budget: one /api/conditions call makes ~42 upstream fetches
+ * (18 lift/status + 7 NWS + 9 roadscell + 6 CWWP2 + 2 Open-Meteo),
+ * under the 50 subrequest/request limit. A failed direct lift source
+ * returns "unavailable" without a retry — except one retry each for the
+ * Alterra feed step and the POWDR feeds (worst case 42 + 5 = 47, still
+ * under 50). Liftie is NOT attempted (bot-blocked from the Worker —
+ * verified Dec 1, 2026 — so the 4 resorts with no direct source cost
+ * zero fetches and show "status unavailable").
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -49,11 +51,13 @@ const CACHE_TTL_SECONDS = 300;
    OpenSkiMap; Mammoth/June/pass-resort counts verified Dec 1, 2026 against
    the resorts' own figures (Mammoth 25/180 per its 2026/27 fact sheet,
    June 7/41, Bear Valley 9/75, China Peak 9/45, Dodge Ridge 12/67,
-   Mt. Shasta 6/38). Liftie slugs are best-effort guesses — if a resort
-   shows "status unavailable", check its slug at https://liftie.info
-   and correct it here. `direct` marks the 15 resorts with a direct lift
+   Mt. Shasta 6/38). `direct` marks the 15 resorts with a direct lift
    source (Alterra mtnpowder feed, Vail status page, POWDR JSON API, or the
-   resort's own status page parsed as HTML); the other 4 rely on Liftie.
+   resort's own status page parsed as HTML); the other 4 (Bear Valley,
+   China Peak, Dodge Ridge, Mt. Shasta) have no live source — Liftie is
+   bot-blocked from the Worker, so they show "status unavailable". The
+   `slug` fields are kept in case Liftie is re-enabled; see
+   fetchResortLift.
    `parking` is from each resort's official parking page (researched Dec 1,
    2026): reservations true/false/null (null = unverified — Homewood's
    official pages conflict), url = the official parking page, note = short
@@ -95,6 +99,9 @@ const HIGHWAYS = [
   { id: 'us395', label: 'US-395', sub: 'Bishop – Mammoth Lakes – Bridgeport',    route: 'US-395', caltrans: 395, district: '9', latMin: 36.5, latMax: 38.5 },
   { id: 'sr203', label: 'SR-203', sub: 'US-395 – Mammoth Lakes',                 route: 'SR-203', caltrans: 203, district: '9' },
   { id: 'sr158', label: 'SR-158', sub: 'June Lake Loop',                          route: 'SR-158', caltrans: 158, district: '9' },
+  /* District 10 (Central Sierra). SR-88 is Kirkwood's only access road,
+     over Carson Pass from Jackson (Amador County) into Alpine County. */
+  { id: 'sr88',  label: 'SR-88',  sub: 'Carson Pass · Jackson – Kirkwood',       route: 'SR-88',  caltrans: 88,  district: '10' },
 ];
 
 /* NWS grid points resolved once (Dec 1, 2026) via api.weather.gov /points —
@@ -157,7 +164,7 @@ async function fetchText(url, ms) {
   return r.text();
 }
 
-/* ---- Caltrans chain controls (CWWP2 Districts 3 and 9) ---- */
+/* ---- Caltrans chain controls (CWWP2 Districts 3, 9 and 10) ---- */
 /* latMin/latMax optionally restrict a long route (US-395) to the stretch
    the dashboard covers; omit for short routes. */
 function summarizeChainControls(ccData, route, latMin, latMax) {
@@ -198,9 +205,10 @@ function summarizeChainControls(ccData, route, latMin, latMax) {
   };
 }
 
-/* ---- Caltrans lane closures (CWWP2 Districts 3 and 9) ---- */
+/* ---- Caltrans lane closures (CWWP2 Districts 3, 9 and 10) ---- */
 /* counties restricts closures to the corridors the dashboard covers:
-   Tahoe (Placer/Nevada/El Dorado) for District 3, Mono/Inyo for District 9. */
+   Tahoe (Placer/Nevada/El Dorado) for District 3, Mono/Inyo for District 9,
+   Amador/Alpine for District 10 (SR-88). */
 function activeClosures(lcsData, route, counties, nowEpoch) {
   const out = [];
   for (const item of lcsData.data || []) {
@@ -241,7 +249,11 @@ function extractRoadNotes(html) {
   return text.length > 700 ? text.slice(0, 700) + '…' : text;
 }
 
-/* ---- Liftie (best effort; 403s from bot protection are common) ---- */
+/* ---- Liftie (DISABLED Dec 1, 2026 — see fetchResortLift) ----
+   Liftie 403s from the Worker on every attempt (bot protection; verified
+   live Dec 1, 2026), so calling it only burns subrequests. The parsers
+   below are kept so the fallback can be re-enabled with a one-line change
+   in fetchResortLift if Liftie ever unblocks Cloudflare egress. */
 function parseLiftie(json) {
   // Known shapes (defensive — Liftie's schema has changed over the years):
   //  { lifts: { status: { open, hold, scheduled, closed } } }
@@ -289,8 +301,10 @@ async function fetchLiftie(resort) {
    HTML error page or time out (observed live Dec 1, 2026 — June's
    mtnpowder feed returned a doctype page once, then valid JSON on the
    next call; Soda Springs also flapped). The retry adds at most 5
-   fetches (3 Alterra + 2 POWDR) in the worst case, keeping the total
-   under the 50-subrequest limit (43 + 5 = 48). */
+   fetches (3 Alterra feed steps + 2 POWDR) in the worst case, keeping
+   the total under the 50-subrequest limit (42 + 5 = 47). The Alterra
+   retry covers the feed step only — the bearer-token fetch runs once,
+   since the observed failures were feed 500s, not token failures. */
 async function retryOnce(fn, delayMs = 500) {
   try { return await fn(); }
   catch (e) {
@@ -339,7 +353,9 @@ async function fetchAlterra(resort) {
   const ids = feed.resortIds;
   if (!token || !Array.isArray(ids) || !ids.length) throw new Error('mtnfeed: no bearer token / resort IDs');
   const q = ids.map((id) => `resortId[]=${encodeURIComponent(id)}`).join('&');
-  const data = await fetchJSON(`https://mtnpowder.com/feed/v3.json?bearer_token=${encodeURIComponent(token)}&${q}`, 6000);
+  // Retry only the feed step: the observed failures were mtnpowder 500s,
+  // and re-fetching the token would cost an extra subrequest per retry.
+  const data = await retryOnce(() => fetchJSON(`https://mtnpowder.com/feed/v3.json?bearer_token=${encodeURIComponent(token)}&${q}`, 6000));
   if (!data || !Array.isArray(data.Resorts) || !data.Resorts.length) throw new Error('mtnpowder: no Resorts');
   let open = 0, total = 0;
   for (const rz of data.Resorts) {
@@ -510,12 +526,11 @@ async function fetchHtmlLift(resort) {
   return { liftsOpen: r.liftsOpen, liftsTotal: r.liftsTotal, status: r.liftsOpen > 0 ? 'open' : 'closed' };
 }
 
-/* Try the resort's direct source; returns null on any failure so the caller
-   can fall back to Liftie. Never guesses. */
+/* Try the resort's direct source; returns null on any failure. Never guesses. */
 async function fetchDirectLift(resort) {
   try {
     let r;
-    if (resort.direct.kind === 'alterra') r = await retryOnce(() => fetchAlterra(resort));
+    if (resort.direct.kind === 'alterra') r = await fetchAlterra(resort);
     else if (resort.direct.kind === 'epic') r = await fetchEpic(resort);
     else if (resort.direct.kind === 'powdr') r = await retryOnce(() => fetchPowdr(resort));
     else if (resort.direct.kind === 'html') r = await fetchHtmlLift(resort);
@@ -526,21 +541,20 @@ async function fetchDirectLift(resort) {
   }
 }
 
-/* Direct source first for the 15 resorts that have one. Liftie is attempted
-   ONLY for resorts with no direct source (Bear Valley, China Peak, Dodge
-   Ridge, Mt. Shasta): Liftie is bot-blocked from the Worker, so falling
-   back to it after a failed direct fetch only burns subrequests. If Liftie
-   ever unblocks, re-enable the fallback here. `source` is 'direct',
-   'liftie', or 'unavailable'. */
+/* Direct source first for the 15 resorts that have one. The 4 resorts with
+   no direct source (Bear Valley, China Peak, Dodge Ridge, Mt. Shasta) show
+   "status unavailable": Liftie is bot-blocked from the Worker (every
+   attempt 403s — verified live Dec 1, 2026), so attempting it costs 4
+   subrequests per refresh for data that never arrives. To re-enable the
+   fallback if Liftie ever unblocks, call fetchLiftie(resort) here and
+   return it with source 'liftie' when it reports a status. `source` is
+   'direct' or 'unavailable'. */
 async function fetchResortLift(resort) {
   if (resort.direct) {
     const d = await fetchDirectLift(resort);
     if (d) return d;
-    return { ...resort, status: 'unknown', liftsOpen: null, runsOpen: null, source: 'unavailable' };
   }
-  const l = await fetchLiftie(resort);
-  if (l.status !== 'unknown') return { ...l, source: 'liftie' };
-  return { ...l, source: 'unavailable' };
+  return { ...resort, status: 'unknown', liftsOpen: null, runsOpen: null, source: 'unavailable' };
 }
 
 /* ---- Open-Meteo (one multi-location call, 4 models, 7 days) ---- */
@@ -707,11 +721,13 @@ async function buildConditions() {
   const nowEpoch = Math.floor(Date.now() / 1000);
   const meteoLocs = PLACES.concat(RESORTS.map((r) => ({ name: r.name, lat: r.lat, lon: r.lon })));
 
-  const [cc3, cc9, lcs3, lcs9, meteo, meteoHourly, nwsList, roadNotes, resortLifts] = await Promise.all([
+  const [cc3, cc9, cc10, lcs3, lcs9, lcs10, meteo, meteoHourly, nwsList, roadNotes, resortLifts] = await Promise.all([
     fetchJSON('https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json', 8000).catch(() => null),
     fetchJSON('https://cwwp2.dot.ca.gov/data/d9/cc/ccStatusD09.json', 8000).catch(() => null),
+    fetchJSON('https://cwwp2.dot.ca.gov/data/d10/cc/ccStatusD10.json', 8000).catch(() => null),
     fetchJSON('https://cwwp2.dot.ca.gov/data/d3/lcs/lcsStatusD03.json', 10000).catch(() => null),
     fetchJSON('https://cwwp2.dot.ca.gov/data/d9/lcs/lcsStatusD09.json', 10000).catch(() => null),
+    fetchJSON('https://cwwp2.dot.ca.gov/data/d10/lcs/lcsStatusD10.json', 10000).catch(() => null),
     fetchJSON(meteoURL(meteoLocs), 12000).catch(() => null),
     fetchJSON(meteoHourlyURL(PLACES), 12000).catch(() => null),
     Promise.all(PLACES.map((p) => fetchNWS(p).catch(() => null))),
@@ -720,14 +736,18 @@ async function buildConditions() {
         .then(extractRoadNotes).catch(() => null))),
     Promise.all(RESORTS.map(fetchResortLift)),
   ]);
-  const ccByDistrict = { '3': cc3, '9': cc9 };
-  const lcsByDistrict = { '3': lcs3, '9': lcs9 };
+  const ccByDistrict = { '3': cc3, '9': cc9, '10': cc10 };
+  const lcsByDistrict = { '3': lcs3, '9': lcs9, '10': lcs10 };
+
+  /* Counties each district's closures are filtered to — the corridors the
+     dashboard covers. SR-88 runs through Amador + Alpine (District 10). */
+  const COUNTIES_BY_DISTRICT = { '3': ['Placer', 'Nevada', 'El Dorado'], '9': ['Mono', 'Inyo'], '10': ['Amador', 'Alpine'] };
 
   const roads = HIGHWAYS.map((h, i) => {
     const cc = ccByDistrict[h.district];
     const lcs = lcsByDistrict[h.district];
     const summary = cc ? summarizeChainControls(cc, h.route, h.latMin, h.latMax) : null;
-    const counties = h.district === '9' ? ['Mono', 'Inyo'] : ['Placer', 'Nevada', 'El Dorado'];
+    const counties = COUNTIES_BY_DISTRICT[h.district] || [];
     const closures = lcs ? activeClosures(lcs, h.route, counties, nowEpoch) : [];
     const fullClosure = closures.some((c) => c.full);
     let badge = 'unknown', badgeLabel = 'Status unavailable', detail = '';
@@ -820,9 +840,8 @@ async function buildConditions() {
     weather: PLACES.map((p) => wxByName[p.name]).filter(Boolean),
     resortWx: wxByName,
     sources: {
-      chainControls: (cc3 || cc9) ? 'live' : 'unavailable',
-      laneClosures: (lcs3 || lcs9) ? 'live' : 'unavailable',
-      liftie: resortLifts.some((r) => r.source === 'liftie') ? 'live' : 'unavailable',
+      chainControls: (cc3 || cc9 || cc10) ? 'live' : 'unavailable',
+      laneClosures: (lcs3 || lcs9 || lcs10) ? 'live' : 'unavailable',
       directLifts: directCount,
       nws: nwsCount ? 'live' : 'unavailable',
       nwsPlaces: nwsCount,

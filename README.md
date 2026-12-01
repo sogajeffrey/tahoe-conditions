@@ -45,9 +45,6 @@ Browser ──► Worker (tahoe.jeffventures.org)
               │                    │  resort status pages, parsed as HTML (Sierra-at-Tahoe,
               │                    │  Sugar Bowl, Mt. Rose, Diamond Peak, Homewood,
               │                    │  Donner Ski Ranch, Tahoe Donner)
-              │                    ├─ Liftie per-resort lift status (only for resorts with
-              │                    │  no direct source: Bear Valley, China Peak, Dodge Ridge,
-              │                    │  Mt. Shasta Ski Park)
               │                    ├─ NWS grid forecast (7 places, headline snowfall)
               │                    └─ Open-Meteo multi-model forecast + hourly snow level
               └─ /* ──► static index.html from ./public
@@ -55,22 +52,24 @@ Browser ──► Worker (tahoe.jeffventures.org)
 
 - `/api/conditions` is cached for **5 minutes** (Cache API + `Cache-Control`),
   so repeat visitors don't hammer the sources.
-- One conditions call makes **~43 upstream fetches** (22 lift/status +
-  7 NWS + 8 roadscell + 4 CWWP2 + 2 Open-Meteo), under the Workers
-  free-tier limit of 50 subrequests per request. Typical and worst case are
-  the same: a failed direct lift source returns "unavailable" without a
-  Liftie retry (see below) — except one retry each for the Alterra and
-  POWDR feeds, whose endpoints occasionally return an HTML error page or
-  time out (observed live Dec 1, 2026). Worst case with all retries: 48
-  fetches, still under 50.
+- One conditions call makes **~42 upstream fetches** (18 lift/status +
+  7 NWS + 9 roadscell + 6 CWWP2 + 2 Open-Meteo), under the Workers
+  free-tier limit of 50 subrequests per request. A failed direct lift source
+  returns "unavailable" without a retry — except one retry each for the
+  Alterra feed step and the POWDR feeds, whose endpoints occasionally return
+  an HTML error page or time out (observed live Dec 1, 2026). Worst case
+  with all retries: 47 fetches, still under 50. **SR-88 (Kirkwood) was
+  added Dec 1, 2026** via Caltrans District 10 feeds (chain controls +
+  lane closures for Amador/Alpine counties) + roadscell text.
 - Lift status comes direct from the resort where available (see table
-  below). **Liftie is attempted only for resorts with no direct source**
-  (Bear Valley, China Peak, Dodge Ridge, Mt. Shasta Ski Park): Liftie is
-  bot-blocked from the Worker, so falling back to it after a failed direct
-  fetch would only burn subrequests. If Liftie ever unblocks, re-enable the
-  fallback in `fetchResortLift` in `src/worker.js`. A resort no source can
-  reach shows "Status unavailable" with a link to the resort site — the
-  page never guesses open/closed.
+  below). **Liftie is NOT attempted** (removed Dec 1, 2026): Liftie is
+  bot-blocked from the Worker — every attempt 403s, verified live Dec 1,
+  2026 — so the 4 resorts with no direct source (Bear Valley, China Peak,
+  Dodge Ridge, Mt. Shasta Ski Park) show "Status unavailable" with a link
+  to the resort site. The fallback code is kept in `src/worker.js`
+  (`fetchLiftie`/`parseLiftie`); re-enable it in `fetchResortLift` if
+  Liftie ever unblocks. A resort no source can reach shows "Status
+  unavailable" — the page never guesses open/closed.
 - **Season passes:** each resort carries a `passes` array (`ikon` /
   `epic` / `indy` / `cali`, or `[]` for no major pass), verified Dec 1,
   2026 against the official pass rosters (ikonpass.com, epicpass.com /
@@ -163,14 +162,14 @@ Edit `public/index.html` or `src/worker.js`, then run
 
 | Source | URL | What it gives | Notes |
 |---|---|---|---|
-| Caltrans CWWP2 chain controls | `https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json` and `.../d9/cc/ccStatusD09.json` | Per-point chain status (R-0…R-3, TS, VM) for Districts 3 and 9, refreshed every minute | Free public feed, no key. US-395 is limited to lat 36.5–38.5 (Lone Pine → Bridgeport) — the stretch a Mammoth/June skier drives |
-| Caltrans CWWP2 lane closures | `https://cwwp2.dot.ca.gov/data/d3/lcs/lcsStatusD03.json` and `.../d9/lcs/lcsStatusD09.json` | Active/planned lane closures with start/end times | Filtered to active closures in Placer/Nevada/El Dorado (D3) or Mono/Inyo (D9) counties |
-| Caltrans road conditions text | `https://roads.dot.ca.gov/roadscell.php?roadnumber=80` (80/50/89/267/28/395/203/158) | Human-readable conditions per highway | HTML, parsed server-side |
+| Caltrans CWWP2 chain controls | `https://cwwp2.dot.ca.gov/data/d3/cc/ccStatusD03.json`, `.../d9/cc/ccStatusD09.json` and `.../d10/cc/ccStatusD10.json` | Per-point chain status (R-0…R-3, TS, VM) for Districts 3, 9 and 10, refreshed every minute | Free public feed, no key. US-395 is limited to lat 36.5–38.5 (Lone Pine → Bridgeport) — the stretch a Mammoth/June skier drives. SR-88 (Kirkwood, District 10) added Dec 1, 2026 |
+| Caltrans CWWP2 lane closures | `https://cwwp2.dot.ca.gov/data/d3/lcs/lcsStatusD03.json`, `.../d9/lcs/lcsStatusD09.json` and `.../d10/lcs/lcsStatusD10.json` | Active/planned lane closures with start/end times | Filtered to active closures in Placer/Nevada/El Dorado (D3), Mono/Inyo (D9) or Amador/Alpine (D10, SR-88) counties |
+| Caltrans road conditions text | `https://roads.dot.ca.gov/roadscell.php?roadnumber=80` (80/50/89/267/28/395/203/158/88) | Human-readable conditions per highway | HTML, parsed server-side |
 | Alterra mtnpowder feed | `https://v4.mtnfeed.com/resorts/palisades-tahoe.json` (also `mammoth.json`, `june-mountain.json`) → `https://mtnpowder.com/feed/v3.json` | Live lift status + resort-reported snow (base range, 24h, storm, season, conditions) for Palisades Tahoe, Mammoth Mountain, June Mountain | Two-step: the resort JSON hands out a bearer token + resort IDs (Palisades [61], Mammoth [60], June [59]); the feed returns lifts with `StatusEnglish` and a `SnowReport`. No key |
 | Vail status pages | `https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx` (same path for Northstar, Kirkwood) | Live lift status for Heavenly, Northstar, Kirkwood | The lift board is embedded JSON (`FR.TerrainStatusFeed`) in the page HTML; parsed server-side with string matching (no DOM in Workers). **Currently Akamai-blocked from datacenter fetches** (returns a 1,868-byte error page even with browser headers), so the Vail 3 show "unavailable" — the fetcher stays in the code in case the Worker's egress works. No snow fields verified (pages can't be fetched) |
 | POWDR JSON API | `https://api.rideboreal.com/api/v1/dor/drupal/lifts` (same path on `api.skisodasprings.com`) | Live lift status for Boreal, Soda Springs | Plain JSON array of lifts with `status` (`open`/`closed`/…). No key. POWDR has **no snow endpoint** (`/conditions` and `/snow-report` → 404), so no resort-reported snow for these two |
 | Resort status pages (HTML) | Sierra-at-Tahoe `…/lifts-trails-grooming/`, Sugar Bowl `…/conditions`, Mt. Rose `…/snow-report/`, Diamond Peak `…/the-mountain/mountain-report/`, Homewood `…/snowreport/`, Donner Ski Ranch `…/liftstatus`, Tahoe Donner `…/downhill-ski/trails-conditions/conditions/` | Live lift status for those 7 resorts | Server-rendered pages, parsed with per-resort regexes in `src/worker.js` (`parseSierra`, `parseSugarBowl`, `parseMtRose`, `parseDiamondPeak`, `parseHomewood`, `parseDonner`, `parseTahoeDonner`). Verified live Dec 1, 2026 (Sierra 4/14, Sugar Bowl 6/12, Mt. Rose 6/7, Diamond Peak 0/7, Homewood 0/7, Donner 0/8, Tahoe Donner 0/5). If a page's markup changes, its parser throws and the resort degrades to "unavailable" |
-| Liftie | `https://liftie.info/api/resort/<slug>` | Per-resort lift open/closed counts | **Only for the 4 resorts with no direct source** (Bear Valley, China Peak, Dodge Ridge, Mt. Shasta Ski Park). **Blocked from some networks by bot protection (403)** — the Worker tries it with a 4 s timeout and degrades gracefully. If a resort is always "unavailable", its Liftie slug may be wrong; check https://liftie.info and fix the slug in `src/worker.js` (`RESORTS`) |
+| Liftie | `https://liftie.info/api/resort/<slug>` | Per-resort lift open/closed counts | **Disabled Dec 1, 2026 — not called.** Blocked from the Worker by bot protection (403 on every attempt, verified live Dec 1, 2026). The 4 resorts with no direct source show "status unavailable". Code kept in `src/worker.js` (`fetchLiftie`/`parseLiftie`); re-enable in `fetchResortLift` if Liftie ever unblocks |
 | Season-pass rosters | ikonpass.com (26/27 Ikon / Ikon Base pages), epicpass.com / Vail Resorts, indyskipass.com, thecalipass.com | Which of Ikon / Epic / Indy / Cali each resort is on, 2026-27 | Verified Dec 1, 2026. Ikon: Palisades, Mammoth, June (unlimited) + Sierra-at-Tahoe (7 days). Epic: Heavenly, Northstar, Kirkwood (Vail-owned). Indy: Bear Valley, China Peak, Donner Ski Ranch, Dodge Ridge, Mt. Shasta (2 days each; sold out for 2026-27). Cali: Bear Valley, Dodge Ridge, China Peak (unlimited) + Sierra-at-Tahoe, Mt. Shasta (3 days via Powder Alliance). Sugar Bowl is on Mountain Collective (2 days) — not a filter pass, so it shows as Independent. Static data in `src/worker.js` (`RESORTS[].passes`) |
 | Resort parking pages | One official parking page per resort (see `parking.url` in `src/worker.js` `RESORTS`) | Whether parking reservations are required (researched Dec 1, 2026 from each resort's official site) | Static data, not fetched live. 5 resorts require reservations on peak days (Palisades, Heavenly, Northstar, Kirkwood, Sierra-at-Tahoe); the other 13 with a parking page are first-come (Mammoth's Preferred parking is paid but first-come, no reservations; Bear Valley's Preferred is a paid upgrade with reserved entry until 10am, general parking is first-come); Homewood is unverified (its official pages conflict) |
 | National Weather Service | `https://api.weather.gov/gridpoints/<office>/<x>,<y>` | Headline snowfall, temps, wind for the 7 places — human-adjusted forecasts on a 2.5 km grid | Free, no key; requires a `User-Agent` header. Grid points were resolved once via `/points/{lat},{lon}` and hardcoded in `src/worker.js` (`PLACES[].nws`); if a resort town's grid ever changes, re-resolve it |
@@ -181,14 +180,13 @@ Edit `public/index.html` or `src/worker.js`, then run
 
 - **Page loads but roads say "Status unavailable"**: check
   `/api/conditions` in your browser. If it 502s, an upstream source is down
-  (usually Caltrans or Liftie). The page keeps working off the other sources.
+  (usually Caltrans). The page keeps working off the other sources.
 - **Resort lift status always unavailable**: the direct source (if the
-  resort has one) is likely failing and Liftie is blocking the Worker's
-  requests, or a Liftie slug is wrong. Open
-  `https://liftie.info/api/resort/<slug>` in your browser — if it loads there
-  but not via the Worker, it's bot protection; the resort links still work.
-  For the 15 direct resorts, check the resort's own status page/API first
-  (see the data-sources table) — the page format may have changed.
+  resort has one) is likely failing — check the resort's own status page/API
+  first (see the data-sources table); the page format may have changed. For
+  Bear Valley, China Peak, Dodge Ridge and Mt. Shasta Ski Park there is no
+  direct source and Liftie is disabled (bot-blocked from the Worker), so
+  they always show "unavailable" with a link to the resort site.
 - **Custom domain shows a Cloudflare error**: DNS can take a few minutes.
   Check **DNS → Records** for the `tahoe` record and that the Worker has the
   custom domain attached under **Settings → Domains**.
