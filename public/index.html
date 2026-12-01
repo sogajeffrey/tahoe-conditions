@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tahoe Conditions — Roads, Resorts &amp; Snow</title>
+<meta name="description" content="Live Tahoe conditions: Caltrans chain controls and closures for I-80, US-50, SR-89, SR-267 and SR-28, ski resort lift status, and the snow forecast." />
+<style>
+  :root{
+    --bg:#0b1526; --bg2:#0e1d33; --card:#13233c; --card2:#16294a; --line:#22395c;
+    --ink:#e8f1f8; --ink2:#aebdd0; --ink3:#7e93ab;
+    --green:#34c77b; --green-bg:#0f2e1f; --amber:#f5a623; --amber-bg:#3a2a08;
+    --red:#ef5350; --red-bg:#3d1517; --gray:#8a97a8; --gray-bg:#1c2739;
+    --blue:#7cc4ff; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:var(--blue)}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 16px 48px}
+  header{padding:28px 0 8px}
+  h1{margin:0;font-size:30px;letter-spacing:-.02em}
+  h1 span{color:var(--blue)}
+  .sub{color:var(--ink2);margin:6px 0 0;font-size:15px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:14px;font-size:13px;color:var(--ink3)}
+  .pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);
+    border-radius:999px;padding:5px 11px;color:var(--ink2)}
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .pill.live .dot{background:var(--green);box-shadow:0 0 0 3px rgba(52,199,123,.25)}
+  .pill.sample .dot{background:var(--amber)}
+  button{cursor:pointer;background:var(--card);color:var(--ink);border:1px solid var(--line);
+    border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600}
+  button:hover{background:var(--card2)}
+  section{margin-top:30px}
+  h2{font-size:19px;margin:0 0 4px;letter-spacing:-.01em}
+  .sec-sub{color:var(--ink2);font-size:14px;margin:0 0 14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .card h3{margin:0;font-size:17px}
+  .card .where{color:var(--ink3);font-size:13px;margin-top:1px}
+  .badge{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+    border-radius:999px;padding:4px 10px;margin-top:10px}
+  .badge.open{background:var(--green-bg);color:var(--green)}
+  .badge.chains{background:var(--amber-bg);color:var(--amber)}
+  .badge.closed{background:var(--red-bg);color:var(--red)}
+  .badge.unknown{background:var(--gray-bg);color:var(--gray)}
+  .detail{font-size:14px;color:var(--ink2);margin:10px 0 0}
+  .detail b{color:var(--ink)}
+  .links{margin:10px 0 0;font-size:13px}
+  .links a{margin-right:12px}
+  .note{font-size:12.5px;color:var(--ink3);margin:8px 0 0}
+  /* resorts */
+  .resort{display:flex;flex-direction:column;gap:8px}
+  .resort-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+  .resort-top h3 a{color:var(--ink);text-decoration:none}
+  .resort-top h3 a:hover{text-decoration:underline}
+  .resort .badge{margin-top:0;white-space:nowrap}
+  .stats{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;color:var(--ink2)}
+  .stats b{color:var(--ink)}
+  .snowline{font-size:13.5px;color:var(--ink2)}
+  .snowline b{color:var(--blue)}
+  /* weather */
+  .wx-day{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:10px}
+  .wx-cell{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;text-align:center}
+  .wx-cell .d{font-size:12px;font-weight:700;color:var(--ink3);text-transform:uppercase;letter-spacing:.05em}
+  .wx-cell .t{font-size:15px;font-weight:700;margin-top:2px}
+  .wx-cell .s{font-size:13px;color:var(--blue);font-weight:700}
+  .wx-cell .w{font-size:12px;color:var(--ink2)}
+  .wx-now{font-size:14px;color:var(--ink2);margin-top:8px}
+  .wx-now b{color:var(--ink)}
+  footer{margin-top:36px;border-top:1px solid var(--line);padding-top:16px;font-size:13px;color:var(--ink3)}
+  footer p{margin:6px 0}
+  .err{background:var(--red-bg);border:1px solid #5a2226;color:#ffb4b2;border-radius:10px;padding:12px 14px;font-size:14px}
+  @media (max-width:560px){ h1{font-size:25px} .wx-day{grid-template-columns:1fr 1fr} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🏔️ Tahoe <span>Conditions</span></h1>
+    <p class="sub">Roads, resorts &amp; snow — at a glance, before you drive up.</p>
+    <div class="meta">
+      <span class="pill" id="live-pill"><span class="dot"></span><span id="live-text">Loading…</span></span>
+      <span class="pill">Updated <b id="updated" style="color:var(--ink2);font-weight:600">—</b></span>
+      <button id="refresh" type="button">↻ Refresh</button>
+    </div>
+  </header>
+
+  <section id="roads-sec">
+    <h2>🛣️ Roads to Tahoe</h2>
+    <p class="sec-sub">Caltrans chain controls &amp; closures — I-80 over Donner Pass, US-50 over Echo Summit, and the highways around the lake.</p>
+    <div class="grid" id="roads"></div>
+  </section>
+
+  <section id="resorts-sec">
+    <h2>🎿 Resorts</h2>
+    <p class="sec-sub">Lift status where available, plus the snow forecast for each mountain. Tap a resort name for its official site.</p>
+    <div class="grid" id="resorts"></div>
+  </section>
+
+  <section id="weather-sec">
+    <h2>🌨️ Weather &amp; snow forecast</h2>
+    <p class="sec-sub">Today + next 3 days. Snow in inches, temperatures in °F, wind in mph. Forecast: Open-Meteo.</p>
+    <div class="grid" id="weather"></div>
+  </section>
+
+  <footer>
+    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Liftie (resort lift status) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts) · Open-Meteo (forecast). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.</p>
+    <p>Road status can change fast in a storm. Always confirm with <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> or 1-800-427-7623 before you leave. Chains: R-1 = chains except cars/light trucks with snow tires (must still carry chains) · R-2 = chains except 4WD/AWD with snow tires on all four wheels · R-3 = chains on all vehicles, no exceptions.</p>
+    <p>Built for <a href="https://tahoe.jeffventures.org/">tahoe.jeffventures.org</a> · <a href="https://www.jeffventures.org/">JeffVentures</a></p>
+  </footer>
+</div>
+
+<script>
+"use strict";
+/* ---- Static metadata (verified Nov 30, 2026 via OpenSkiMap) ---- */
+const RESORTS = [
+  {name:"Palisades Tahoe",  slug:"palisades",      lat:39.192, lon:-120.250, site:"https://www.palisadestahoe.com",      lifts:27, runs:122},
+  {name:"Heavenly",         slug:"heavenly",       lat:38.940, lon:-119.912, site:"https://www.skiheavenly.com/",        lifts:27, runs:143},
+  {name:"Northstar",        slug:"northstar",      lat:39.259, lon:-120.137, site:"https://www.northstarcalifornia.com/",lifts:20, runs:130},
+  {name:"Kirkwood",         slug:"kirkwood",       lat:38.674, lon:-120.065, site:"https://www.kirkwood.com/",          lifts:13, runs:58},
+  {name:"Sierra-at-Tahoe",  slug:"sierra",         lat:38.796, lon:-120.079, site:"https://www.sierraattahoe.com/",     lifts:13, runs:41},
+  {name:"Sugar Bowl",       slug:"sugarbowl",      lat:39.301, lon:-120.336, site:"https://www.sugarbowl.com/",         lifts:13, runs:94},
+  {name:"Mt. Rose",         slug:"mtrose",         lat:39.319, lon:-119.884, site:"https://skirose.com/",              lifts:8,  runs:60},
+  {name:"Boreal",           slug:"boreal",         lat:39.331, lon:-120.348, site:"https://www.rideboreal.com/winter",  lifts:7,  runs:30},
+  {name:"Diamond Peak",     slug:"diamondpeak",    lat:39.254, lon:-119.914, site:"https://www.diamondpeak.com/",       lifts:6,  runs:31},
+  {name:"Homewood",         slug:"homewood",       lat:39.077, lon:-120.173, site:"https://www.skihomewood.com/",      lifts:7,  runs:70},
+  {name:"Donner Ski Ranch", slug:"donner",         lat:39.323, lon:-120.338, site:"https://www.donnerskiranch.com/",    lifts:8,  runs:52},
+  {name:"Soda Springs",     slug:"sodasprings",    lat:39.318, lon:-120.385, site:"https://www.skisodasprings.com/",    lifts:6,  runs:18},
+  {name:"Tahoe Donner",     slug:"tahoedonner",    lat:39.367, lon:-120.272, site:"https://www.tahoedonner.com/downhill-ski/", lifts:5, runs:0},
+];
+const HIGHWAYS = [
+  {id:"i80",   label:"I-80",   sub:"Donner Pass · Sacramento to Reno", route:"I-80",  caltrans:80},
+  {id:"us50",  label:"US-50",  sub:"Echo Summit · Sacramento to South Lake", route:"US-50", caltrans:50},
+  {id:"sr89",  label:"SR-89",  sub:"Tahoe City – South Lake Tahoe",  route:"SR-89", caltrans:89},
+  {id:"sr267", label:"SR-267", sub:"Truckee – Kings Beach",          route:"SR-267", caltrans:267},
+  {id:"sr28",  label:"SR-28",  sub:"North Shore · Tahoe City – Kings Beach", route:"SR-28", caltrans:28},
+];
+const PLACES = [
+  {name:"Truckee", lat:39.32, lon:-120.18},
+  {name:"South Lake Tahoe", lat:38.94, lon:-119.98},
+  {name:"Palisades Tahoe", lat:39.19, lon:-120.25},
+  {name:"Heavenly", lat:38.94, lon:-119.92},
+  {name:"Kirkwood", lat:38.67, lon:-120.07},
+];
+/* Sample road data — real Caltrans data fetched Sun Nov 30, 2026, ~9:36 PM PT.
+   Used ONLY in preview mode (no Worker). Labeled as a sample on the page. */
+const SNAPSHOT = {
+  asOf: "Sun Nov 30, 2026, 9:36 PM PT",
+  roads: [
+    {id:"i80", badge:"chains", badgeLabel:"Truck screening",
+     detail:"Trucks screened for chains at Applegate (eastbound) and Mogul (westbound) — max chains in possession required to proceed. Passenger vehicles: no chain controls at the summit (R-0). Dense fog advisory at the Bay Bridge.",
+     controls:[{location:"Applegate", status:"TS", description:"All trucks must stop at the chain check point; screening for chains in progress."}]},
+    {id:"us50", badge:"open", badgeLabel:"Open — no chain controls",
+     detail:"No chain controls in effect (R-0). Dense fog advisory in the Sacramento Valley.",
+     controls:[]},
+    {id:"sr89", badge:"open", badgeLabel:"Open — no chain controls",
+     detail:"No chain controls in the Tahoe Basin (R-0). Note: the Monitor Pass segment south of the lake is closed for the winter.",
+     controls:[]},
+    {id:"sr267", badge:"open", badgeLabel:"Open — no chain controls",
+     detail:"No traffic restrictions reported (R-0).",
+     controls:[]},
+    {id:"sr28", badge:"open", badgeLabel:"Open — no chain controls",
+     detail:"No traffic restrictions reported (R-0).",
+     controls:[]},
+  ],
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtTime = (iso) => {
+  try { return new Date(iso).toLocaleString("en-US", {timeZone:"America/Los_Angeles", weekday:"short", month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}); }
+  catch (e) { return iso; }
+};
+const fmtDay = (isoDate) => {
+  try { return new Date(isoDate + "T12:00:00").toLocaleDateString("en-US", {timeZone:"America/Los_Angeles", weekday:"short", month:"short", day:"numeric"}); }
+  catch (e) { return isoDate; }
+};
+const c2f = (c) => Math.round(c * 9 / 5 + 32);
+const cm2in = (cm) => (cm / 2.54);
+const kmh2mph = (k) => Math.round(k * 0.621371);
+
+async function fetchJSON(url, ms) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch(url, {signal: ctrl.signal});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+/* ---------- rendering ---------- */
+function roadCard(hwy, road) {
+  const badge = road ? road.badge : "unknown";
+  const label = road ? road.badgeLabel : "Status unavailable";
+  const detail = road && road.detail ? road.detail : "Live road data loads through the Cloudflare Worker when this site is deployed. Check QuickMap for current conditions.";
+  const closures = road && road.closures && road.closures.length
+    ? road.closures.map((c) => `<p class="detail">⚠️ <b>${esc(c.type || "Closure")}</b> — ${esc(c.where || "")}${c.detail ? " · " + esc(c.detail) : ""}${c.delay ? " · est. delay " + esc(c.delay) + " min" : ""}</p>`).join("")
+    : "";
+  const notes = road && road.notes ? `<p class="note">${esc(road.notes)}</p>` : "";
+  const sample = road && road.sample ? `<p class="note">Sample data from ${esc(road.sample)} — deploy the Worker for live updates.</p>` : "";
+  return `<article class="card">
+    <h3>${esc(hwy.label)}</h3><div class="where">${esc(hwy.sub)}</div>
+    <span class="badge ${esc(badge)}">${esc(label)}</span>
+    <p class="detail">${esc(detail)}</p>${closures}${notes}${sample}
+    <p class="links"><a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">QuickMap</a><a href="https://roads.dot.ca.gov/roadscell.php?roadnumber=${hwy.caltrans}" target="_blank" rel="noopener">Caltrans text conditions</a></p>
+  </article>`;
+}
+
+function resortCard(r, wx) {
+  const badge = r.status === "open" ? ["open", "Open"]
+    : r.status === "closed" ? ["closed", "Closed"] : ["unknown", "Status unavailable"];
+  const lifts = (r.liftsOpen != null) ? `<b>${r.liftsOpen}/${r.liftsTotal}</b> lifts open` : `<b>${r.liftsTotal}</b> lifts`;
+  const runs = (r.runsOpen != null && r.runsTotal) ? `<b>${r.runsOpen}/${r.runsTotal}</b> runs open` : (r.runsTotal ? `<b>${r.runsTotal}</b> runs` : "");
+  const snow = wx && wx.days ? wx.days.slice(0, 3).map((d) =>
+    `${fmtDay(d.date).split(",")[0]} <b>${d.snowIn.toFixed(1)}″</b>`).join(" · ") : "";
+  return `<article class="card resort">
+    <div class="resort-top"><h3><a href="${esc(r.site)}" target="_blank" rel="noopener">${esc(r.name)}</a></h3>
+    <span class="badge ${badge[0]}">${badge[1]}</span></div>
+    <div class="stats"><span>${lifts}</span><span>${runs}</span></div>
+    ${snow ? `<div class="snowline">Snow: ${snow}</div>` : ""}
+    ${r.statusNote ? `<p class="note">${esc(r.statusNote)}</p>` : ""}
+  </article>`;
+}
+
+function weatherCard(w) {
+  const cells = w.days.map((d, i) => `<div class="wx-cell">
+    <div class="d">${i === 0 ? "Today" : fmtDay(d.date).split(",")[0]}</div>
+    <div class="t">${d.hiF}° / ${d.loF}°</div>
+    <div class="s">${d.snowIn.toFixed(1)}″ snow</div>
+    <div class="w">wind ${d.windMph} mph</div>
+  </div>`).join("");
+  const now = w.current ? `<p class="wx-now">Now: <b>${w.current.tempF}°F</b> · wind ${w.current.windMph} mph${w.current.snowIn ? " · snow " + w.current.snowIn.toFixed(1) + "″/hr" : ""}</p>` : "";
+  return `<article class="card"><h3>${esc(w.name)}</h3>${now}<div class="wx-day">${cells}</div></article>`;
+}
+
+/* ---------- data loading ---------- */
+function openMeteoURL(locs) {
+  const lat = locs.map((l) => l.lat).join(",");
+  const lon = locs.map((l) => l.lon).join(",");
+  return "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+    "&daily=temperature_2m_max,temperature_2m_min,snowfall_sum,wind_speed_10m_max" +
+    "&current=temperature_2m,wind_speed_10m,snowfall" +
+    "&timezone=America%2FLos_Angeles&forecast_days=4" +
+    "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch";
+}
+
+function normalizeMeteo(raw, locs) {
+  const arr = Array.isArray(raw) ? raw : [raw];
+  return arr.map((r, i) => {
+    const d = r.daily || {};
+    const days = (d.time || []).map((t, j) => ({
+      date: t,
+      hiF: Math.round(d.temperature_2m_max[j]),
+      loF: Math.round(d.temperature_2m_min[j]),
+      snowIn: d.snowfall_sum[j] || 0,
+      windMph: Math.round(d.wind_speed_10m_max[j] || 0),
+    }));
+    const c = r.current || {};
+    return {
+      name: locs[i].name,
+      current: c.temperature_2m != null ? {tempF: Math.round(c.temperature_2m), windMph: Math.round(c.wind_speed_10m || 0), snowIn: c.snowfall || 0} : null,
+      days,
+    };
+  });
+}
+
+async function loadDirect() {
+  // Preview mode: no Worker. Weather comes live from Open-Meteo (CORS-enabled).
+  // Roads use the labeled snapshot; lift status is unavailable without the Worker.
+  const locs = PLACES.concat(RESORTS.map((r) => ({name: r.name, lat: r.lat, lon: r.lon})));
+  let weather = [];
+  try {
+    const raw = await fetchJSON(openMeteoURL(locs), 12000);
+    weather = normalizeMeteo(raw, locs);
+  } catch (e) { weather = []; }
+  const wxByName = {};
+  weather.forEach((w) => { wxByName[w.name] = w; });
+  const roads = HIGHWAYS.map((h) => {
+    const s = SNAPSHOT.roads.find((x) => x.id === h.id) || {};
+    return {id: h.id, badge: s.badge || "unknown", badgeLabel: s.badgeLabel || "Status unavailable",
+      detail: s.detail || "", controls: s.controls || [], closures: [], sample: SNAPSHOT.asOf};
+  });
+  const resorts = RESORTS.map((r) => ({
+    name: r.name, site: r.site, liftsTotal: r.lifts, runsTotal: r.runs,
+    liftsOpen: null, runsOpen: null, status: "unknown",
+    statusNote: "Live lift status needs the Worker (Liftie) — check the resort site.",
+  }));
+  return {
+    updatedAt: new Date().toISOString(),
+    mode: "direct",
+    roads, resorts,
+    weather: PLACES.map((p) => wxByName[p.name]).filter(Boolean),
+    resortWx: wxByName,
+  };
+}
+
+function render(data) {
+  $("updated").textContent = fmtTime(data.updatedAt) + " PT";
+  const pill = $("live-pill");
+  if (data.mode === "worker") {
+    pill.classList.add("live"); pill.classList.remove("sample");
+    $("live-text").textContent = "Live · via Cloudflare Worker";
+  } else {
+    pill.classList.add("sample"); pill.classList.remove("live");
+    $("live-text").textContent = "Preview mode — weather live, roads sampled";
+  }
+  $("roads").innerHTML = HIGHWAYS.map((h) => {
+    const road = (data.roads || []).find((r) => r.id === h.id);
+    return roadCard(h, road);
+  }).join("");
+  $("resorts").innerHTML = (data.resorts || []).map((r) => resortCard(r, data.resortWx ? data.resortWx[r.name] : null)).join("");
+  const wx = data.weather || [];
+  $("weather").innerHTML = wx.length ? wx.map(weatherCard).join("")
+    : `<div class="err">Weather forecast is unavailable right now. Try refreshing.</div>`;
+}
+
+async function load() {
+  $("live-text").textContent = "Loading…";
+  try {
+    const data = await fetchJSON("/api/conditions", 15000);
+    data.mode = "worker";
+    render(data);
+  } catch (e) {
+    try {
+      const data = await loadDirect();
+      render(data);
+    } catch (e2) {
+      $("roads").innerHTML = `<div class="err">Could not load conditions. Check your connection and refresh.</div>`;
+    }
+  }
+}
+
+$("refresh").addEventListener("click", load);
+load();
+setInterval(load, 10 * 60 * 1000);
+</script>
+</body>
+</html>

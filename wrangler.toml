@@ -1,0 +1,22 @@
+# tahoe.jeffventures.org — Cloudflare Worker
+#
+# Deploy with Wrangler (free tier). See README.md for the full guide.
+#   npx wrangler deploy
+
+name = "tahoe-conditions"
+main = "src/worker.js"
+compatibility_date = "2026-11-30"
+
+# Serve ./public (index.html) as static assets. The Worker handles /api/*
+# and everything else falls through to these files.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Custom domain — add this AFTER the first deploy, or add the domain in the
+# Cloudflare dashboard (Workers & Pages → tahoe-conditions → Settings →
+# Domains → Add custom domain → tahoe.jeffventures.org).
+# Uncomment to manage the route from wrangler instead:
+# [[routes]]
+# pattern = "tahoe.jeffventures.org"
+# custom_domain = true
