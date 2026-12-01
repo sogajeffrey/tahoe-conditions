@@ -116,7 +116,8 @@
 
   <section id="weather-sec">
     <h2>🌨️ Weather &amp; snow forecast</h2>
-    <p class="sec-sub">Today + next 6 days. Snow in inches, temperatures in °F, wind in mph. Headline snowfall: National Weather Service. Model range, snow level &amp; day/night split: Open-Meteo.</p>
+    <p class="sec-sub">Today + next 6 days. Snow in inches, temperatures in °F, wind in mph. Headline snowfall: National Weather Service. Model range, snow level &amp; day/night split: Open-Meteo. The pass filter matches the resort filter — one pick narrows both sections.</p>
+    <div class="chips" id="wx-pass-chips"></div>
     <div class="grid" id="weather"></div>
   </section>
 
@@ -179,6 +180,21 @@ const PLACES = [
   {name:"Mammoth Lakes", lat:37.65, lon:-119.03},
   {name:"June Lake", lat:37.88, lon:-119.07},
 ];
+/* Weather place → resorts it serves (names match RESORTS above). A place is
+   shown for a pass when ANY of its resorts is on that pass; "Independent"
+   means at least one of its resorts has no pass. Verified against the live
+   /api/conditions place names Dec 1, 2026. */
+const PLACE_RESORTS = {
+  "Truckee": ["Palisades Tahoe", "Northstar", "Boreal", "Sugar Bowl", "Donner Ski Ranch", "Tahoe Donner"],
+  "South Lake Tahoe": ["Heavenly", "Sierra-at-Tahoe"],
+  "Palisades Tahoe": ["Palisades Tahoe"],
+  "Heavenly": ["Heavenly"],
+  "Kirkwood": ["Kirkwood"],
+  "Mammoth Lakes": ["Mammoth Mountain"],
+  "June Lake": ["June Mountain"],
+};
+const RESORT_PASSES = {};
+RESORTS.forEach((r) => { RESORT_PASSES[r.name] = r.passes || []; });
 /* Sample road data — real Caltrans data fetched Sun Nov 30, 2026, ~9:36 PM PT.
    Used ONLY in preview mode (no Worker). Labeled as a sample on the page. */
 const SNAPSHOT = {
@@ -414,16 +430,52 @@ function passCounts(resorts) {
   return c;
 }
 
-function renderChips() {
-  const resorts = (currentData && currentData.resorts) || [];
-  const counts = passCounts(resorts);
+/* One filter state (activePass) drives both chip rows and both sections:
+   picking a pass in either row narrows the resort grid AND the weather
+   cards together. Chip counts are per-section (resort counts on the resort
+   row, weather-place counts on the weather row). */
+function renderChipRow(el, counts) {
   const labels = { all: "All", ikon: "Ikon", epic: "Epic", indy: "Indy", cali: "Cali", independent: "Independent" };
-  $("pass-chips").innerHTML = PASS_CHIPS.map((p) =>
+  el.innerHTML = PASS_CHIPS.map((p) =>
     `<button type="button" class="chip${activePass === p ? " active" : ""}" data-pass="${p}">${labels[p]} (${counts[p]})</button>`
   ).join("");
-  $("pass-chips").querySelectorAll(".chip").forEach((btn) => {
-    btn.addEventListener("click", () => { activePass = btn.dataset.pass; renderChips(); renderResorts(); });
+  el.querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activePass = btn.dataset.pass;
+      renderChips(); renderWxChips(); renderResorts(); renderWeather();
+    });
   });
+}
+
+function renderChips() {
+  const resorts = (currentData && currentData.resorts) || [];
+  renderChipRow($("pass-chips"), passCounts(resorts));
+}
+
+function renderWxChips() {
+  renderChipRow($("wx-pass-chips"), wxPassCounts());
+}
+
+function placeMatchesPass(placeName, pass) {
+  if (pass === "all") return true;
+  const names = PLACE_RESORTS[placeName] || [];
+  if (pass === "independent") return names.some((n) => !(RESORT_PASSES[n] || []).length);
+  return names.some((n) => (RESORT_PASSES[n] || []).includes(pass));
+}
+
+function wxPassCounts() {
+  const c = { all: 0, ikon: 0, epic: 0, indy: 0, cali: 0, independent: 0 };
+  for (const w of (currentData && currentData.weather) || []) {
+    for (const p of PASS_CHIPS) if (placeMatchesPass(w.name, p)) c[p]++;
+  }
+  return c;
+}
+
+function renderWeather() {
+  const wx = (currentData && currentData.weather) || [];
+  const shown = wx.filter((w) => placeMatchesPass(w.name, activePass));
+  $("weather").innerHTML = shown.length ? shown.map(weatherCard).join("")
+    : `<div class="err">No forecast places on this pass — try another filter.</div>`;
 }
 
 function renderResorts() {
@@ -450,10 +502,14 @@ function render(data) {
     return roadCard(h, road);
   }).join("");
   renderChips();
+  renderWxChips();
   renderResorts();
   const wx = data.weather || [];
-  $("weather").innerHTML = wx.length ? wx.map(weatherCard).join("")
-    : `<div class="err">Weather forecast is unavailable right now. Try refreshing.</div>`;
+  if (!wx.length) {
+    $("weather").innerHTML = `<div class="err">Weather forecast is unavailable right now. Try refreshing.</div>`;
+  } else {
+    renderWeather();
+  }
 }
 
 async function load() {

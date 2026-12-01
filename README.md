@@ -19,7 +19,13 @@ A single-page dashboard showing, at a glance:
 - **Weather** — today + next 6 days for Truckee, South Lake Tahoe,
   Palisades Tahoe, Heavenly, Kirkwood, Mammoth Lakes and June Lake.
   Headline snowfall from the National Weather Service; model range, snow
-  level and day/night split from Open-Meteo.
+  level and day/night split from Open-Meteo. The same pass filter chips
+  sit above the weather cards and share one selection with the resort
+  grid: a place shows when any resort it serves is on the picked pass
+  (Truckee serves six resorts; South Lake Tahoe serves Heavenly +
+  Sierra-at-Tahoe; the other five places serve one resort each). Counts:
+  All 7, Ikon 5, Epic 4, Indy 1, Cali 1, Independent 1. Pure client-side
+  filtering — zero extra fetches.
 
 Hosted entirely on the **Cloudflare Workers free tier** — no server, no keys,
 no paid services. The Worker serves the page and fetches all the live data
