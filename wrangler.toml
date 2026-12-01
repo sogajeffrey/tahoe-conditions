@@ -20,3 +20,10 @@ binding = "ASSETS"
 # [[routes]]
 # pattern = "tahoe.jeffventures.org"
 # custom_domain = true
+
+# Workers Logs — invocation logs, console output, and uncaught exceptions
+# land in the Cloudflare dashboard (Workers & Pages → tahoe-conditions →
+# Observability). head_sampling_rate = 1 logs 100% of requests.
+[observability]
+enabled = true
+head_sampling_rate = 1
