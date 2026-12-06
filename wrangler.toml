@@ -28,9 +28,15 @@ binding = "AI"
 name = "POWDER_BETS"
 class_name = "PowderBets"
 
-[migrations]
+[[durable_objects.migrations]]
 tag = "v1"
 new_sqlite_classes = ["PowderBets"]
+
+# Durable Object export entry (required by wrangler 4.x so the
+# PowderBets class is recognised as a live durable-object export).
+[exports.PowderBets]
+type = "durable-object"
+storage = "sqlite"
 
 # Daily powder-bets run: 14:00 UTC = 06:00 PST / 07:00 PDT, morning
 # Pacific time. Cron triggers ARE on the Workers free tier (5 per
