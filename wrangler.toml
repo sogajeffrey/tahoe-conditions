@@ -13,6 +13,32 @@ compatibility_date = "2026-11-30"
 directory = "./public"
 binding = "ASSETS"
 
+# Workers AI — one short generation per day for the "Best powder bets"
+# summary (Llama 3.1 8B Instruct; ~10k Neurons/day free, one call/day
+# is a tiny fraction of that). Binding is declarative; no dashboard step.
+[ai]
+binding = "AI"
+
+# Durable Object holding the latest + previous powder-bets summary.
+# Created on first use — no pre-created resource or dashboard step, and
+# no namespace/bucket ID to paste in (that's why this uses a Durable
+# Object instead of KV: KV would need a namespace created in the
+# dashboard first, then its ID copied here).
+[[durable_objects.bindings]]
+name = "POWDER_BETS"
+class_name = "PowderBets"
+
+[migrations]
+tag = "v1"
+new_sqlite_classes = ["PowderBets"]
+
+# Daily powder-bets run: 14:00 UTC = 06:00 PST / 07:00 PDT, morning
+# Pacific time. Cron triggers ARE on the Workers free tier (5 per
+# account, 10 ms CPU per run, 15 min wall time) — the run is mostly
+# waiting on upstream fetches, which don't count against CPU.
+[triggers]
+crons = ["0 14 * * *"]
+
 # Custom domain — add this AFTER the first deploy, or add the domain in the
 # Cloudflare dashboard (Workers & Pages → tahoe-conditions → Settings →
 # Domains → Add custom domain → tahoe.jeffventures.org).

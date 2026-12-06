@@ -32,6 +32,18 @@
  *     No verified snow source exists for the other resorts (POWDR has no
  *     snow endpoint; the Vail pages are Akamai-blocked), so they get no
  *     snow line rather than a guess.
+ *   - "Best powder bets" (added Dec 6, 2026): a Cron Trigger fires once
+ *     a day at 14:00 UTC (06:00 PST / 07:00 PDT) and runs
+ *     buildPowderFacts() — lifts + resort snow + NWS/Open-Meteo forecast
+ *     for the 12 resorts on Jeff's three passes (Ikon, Epic, Indy) — then
+ *     ONE Workers AI call (Llama 3.1 8B Instruct, free tier) picks the
+ *     best powder bet per pass and stores the summary in a Durable
+ *     Object (latest + previous). The front end reads it from
+ *     /api/powder-bets and shows the stored date; a failed run leaves
+ *     the previous summary in place, never a fabricated fresh one.
+ *     The AI is instructed to use ONLY the numbers in the facts table
+ *     and its output is validated against that table before storing —
+ *     a pick citing a number that isn't in the facts is dropped.
  *
  * No API keys. Response is cached 5 minutes (Cache API + Cache-Control).
  * Free-tier budget: one /api/conditions call makes ~42 upstream fetches
@@ -850,6 +862,263 @@ async function buildConditions() {
   };
 }
 
+/* ---- "Best powder bets" (daily AI summary) ---- */
+/* One Cron Trigger a day (14:00 UTC = 06:00 PST / 07:00 PDT) builds the
+   facts below, asks Workers AI for one pick per pass, and stores the
+   summary in this Durable Object (latest + previous). A failed run
+   leaves the stored summary untouched — the front end then shows the
+   previous day's picks labeled with their date, never a fresh guess.
+   Storage uses the DO's built-in get/put (no SQL table needed for two
+   small JSON values). The DO is created on first use; no dashboard step. */
+export class PowderBets {
+  constructor(state) { this.state = state; }
+  async fetch(request) {
+    if (request.method === 'GET') {
+      const latest = await this.state.storage.get('latest');
+      const previous = await this.state.storage.get('previous');
+      return new Response(JSON.stringify({ latest: latest || null, previous: previous || null }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (request.method === 'POST') {
+      const summary = await request.json();
+      const latest = await this.state.storage.get('latest');
+      if (latest) await this.state.storage.put('previous', latest);
+      await this.state.storage.put('latest', summary);
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('Method not allowed', { status: 405 });
+  }
+}
+
+function powderBetsStub(env) {
+  return env.POWDER_BETS.get(env.POWDER_BETS.idFromName('powder-bets'));
+}
+
+/* Jeff's three passes. Pass assignments come from RESORTS[].passes —
+   verified Dec 1, 2026 against the official rosters; nothing here
+   invents a pass affiliation. Ikon: Palisades, Sierra-at-Tahoe,
+   Mammoth, June. Epic: Heavenly, Northstar, Kirkwood. Indy: Donner
+   Ski Ranch, Bear Valley, China Peak, Dodge Ridge, Mt. Shasta. */
+const POWDER_PASSES = ['ikon', 'epic', 'indy'];
+const POWDER_PASS_LABELS = { ikon: 'Ikon', epic: 'Epic', indy: 'Indy' };
+
+/* NWS headline snowfall exists only for the 7 PLACES; map each resort
+   to its nearest place. Bear Valley, China Peak, Dodge Ridge and
+   Mt. Shasta have no NWS place — Open-Meteo only for those four. */
+const RESORT_NWS_PLACE = {
+  'Palisades Tahoe': 'Palisades Tahoe',
+  'Heavenly': 'Heavenly',
+  'Kirkwood': 'Kirkwood',
+  'Mammoth Mountain': 'Mammoth Lakes',
+  'June Mountain': 'June Lake',
+  'Sierra-at-Tahoe': 'South Lake Tahoe',
+  'Northstar': 'Truckee',
+  'Donner Ski Ranch': 'Truckee',
+};
+
+/* Lighter than buildConditions(): no roads (15 fetches saved — powder
+   bets don't need chain controls). Lifts (~18 fetches, +5 worst-case
+   retries) + Open-Meteo daily for the 26 locations (1) + NWS for the
+   7 places (7) = ~26–31 fetches, well under the 50-subrequest limit,
+   leaving room for the Durable Object store call. */
+async function buildPowderFacts() {
+  const meteoLocs = PLACES.concat(RESORTS.map((r) => ({ name: r.name, lat: r.lat, lon: r.lon })));
+  const [meteo, nwsList, resortLifts] = await Promise.all([
+    fetchJSON(meteoURL(meteoLocs), 12000).catch(() => null),
+    Promise.all(PLACES.map((p) => fetchNWS(p).catch(() => null))),
+    Promise.all(RESORTS.map(fetchResortLift)),
+  ]);
+  const wxAll = meteo ? normalizeMeteo(meteo, meteoLocs) : [];
+  const wxByName = {};
+  wxAll.forEach((w) => { wxByName[w.name] = w; });
+  const nwsByName = {};
+  nwsList.forEach((n, i) => { if (n) nwsByName[PLACES[i].name] = n; });
+
+  // "Today" in America/Los_Angeles at run time.
+  const todayStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+
+  const dayFacts = (wxDays, nwsDays, idx) => {
+    const d = wxDays && wxDays[idx];
+    if (!d) return null;
+    const n = (nwsDays || []).find((x) => x.date === d.date);
+    return {
+      date: d.date,
+      nwsIn: n ? n.snowIn : null,
+      omIn: d.snowIn,
+      omLo: d.snowLo,
+      omHi: d.snowHi,
+      snowLevelFt: d.snowLevelFt,
+      windMph: d.windMph,
+      hiF: d.hiF,
+      loF: d.loF,
+    };
+  };
+
+  const resorts = resortLifts
+    .filter((r) => (r.passes || []).some((p) => POWDER_PASSES.includes(p)))
+    .map((r) => {
+      const wx = wxByName[r.name];
+      const nwsDays = nwsByName[RESORT_NWS_PLACE[r.name]] || null;
+      const missing = [];
+      if (r.status === 'unknown') missing.push('lift status');
+      if (!r.snow) missing.push('resort-reported snow');
+      if (!wx) missing.push('forecast');
+      return {
+        resort: r.name,
+        passes: (r.passes || []).filter((p) => POWDER_PASSES.includes(p)),
+        lifts: r.status === 'unknown'
+          ? null
+          : { open: r.liftsOpen, total: r.lifts, status: r.status },
+        snow: r.snow || null,
+        today: dayFacts(wx && wx.days, nwsDays, 0),
+        tomorrow: dayFacts(wx && wx.days, nwsDays, 1),
+        missing,
+      };
+    });
+
+  return { date: todayStr, resorts };
+}
+
+const POWDER_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+
+/* One Workers AI call covering all three passes (not one per pass).
+   The prompt forbids inventing numbers; the facts table carries
+   explicit nulls where data is missing. Response must be JSON only. */
+async function generatePowderSummary(env, facts) {
+  const system = [
+    'You are a ski-conditions analyst for the Tahoe / Eastern Sierra area.',
+    'Rank resorts for powder skiing using ONLY the numbers in the facts table below.',
+    'Never invent snowfall, base depth, lift counts, wind, or conditions.',
+    'If a resort has missing data (null or listed in "missing"), say so — do not guess.',
+    'Prefer the NWS headline snowfall (nwsIn) when present; otherwise use the Open-Meteo best-match value (omIn). omLo–omHi is the model spread.',
+    'A pick is strongest when fresh snow is falling today or tomorrow and most lifts are open.',
+    'If no resort on a pass has fresh snow, pick on base depth and lifts open, and say plainly there is no fresh powder.',
+    'If a pass has no usable data at all, set its resort to null and explain why.',
+    'Keep each reason to 2 sentences max, citing the numbers you used.',
+  ].join(' ');
+  const schema = '{"ikon":{"resort":"Palisades Tahoe"|null,"when":"today"|"tomorrow"|null,"reason":"...","snowTodayIn":number|null,"snowTomorrowIn":number|null,"liftsOpen":"21/27"|null},"epic":{...same...},"indy":{...same...},"notes":"any data gaps worth flagging, or null"}';
+  const user = [
+    `Date (America/Los_Angeles): ${facts.date}. "today" is that date; "tomorrow" is the next day.`,
+    '',
+    'Facts (one entry per resort on the three passes; snow is in inches, wind in mph, temps in °F):',
+    JSON.stringify(facts.resorts),
+    '',
+    'Return ONLY a JSON object matching this schema (no markdown, no extra text):',
+    schema,
+  ].join('\n');
+  const out = await env.AI.run(POWDER_AI_MODEL, {
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    temperature: 0.2,
+    max_tokens: 1000,
+  });
+  const text = out && typeof out.response === 'string' ? out.response : '';
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('powder-bets: AI returned no JSON');
+  return JSON.parse(text.slice(start, end + 1));
+}
+
+/* Validate the AI output against the facts table before storing.
+   A pass whose pick fails validation is dropped to a null pick with an
+   honest reason — the other passes still store. Numbers must match a
+   value in the facts (NWS, Open-Meteo best-match, or inside the model
+   range), within 0.5" of rounding; lifts must match open/total. */
+function validatePowderSummary(raw, facts) {
+  const byName = {};
+  facts.resorts.forEach((r) => { byName[r.resort] = r; });
+  const bad = (reason) => ({
+    resort: null, when: null, reason,
+    snowTodayIn: null, snowTomorrowIn: null, liftsOpen: null,
+  });
+  const numOk = (cited, day) => {
+    if (cited == null || day == null) return cited == null;
+    if (typeof cited !== 'number' || !Number.isFinite(cited)) return false;
+    if (day.nwsIn != null && Math.abs(cited - day.nwsIn) <= 0.5) return true;
+    if (Math.abs(cited - day.omIn) <= 0.5) return true;
+    if (day.omLo != null && day.omHi != null && cited >= day.omLo - 0.5 && cited <= day.omHi + 0.5) return true;
+    return false;
+  };
+  const out = {};
+  for (const pass of POWDER_PASSES) {
+    const pick = raw && raw[pass];
+    if (!pick || typeof pick !== 'object') {
+      out[pass] = bad("No pick for this pass today.");
+      continue;
+    }
+    if (pick.resort == null) {
+      out[pass] = {
+        resort: null, when: null,
+        reason: typeof pick.reason === 'string' && pick.reason.trim()
+          ? pick.reason.trim().slice(0, 300)
+          : 'No usable data for this pass today.',
+        snowTodayIn: null, snowTomorrowIn: null, liftsOpen: null,
+      };
+      continue;
+    }
+    const f = byName[pick.resort];
+    if (!f || !f.passes.includes(pass)) {
+      out[pass] = bad("Today's pick couldn't be verified against the live data.");
+      continue;
+    }
+    if (pick.when !== 'today' && pick.when !== 'tomorrow') {
+      out[pass] = bad("Today's pick couldn't be verified against the live data.");
+      continue;
+    }
+    if (typeof pick.reason !== 'string' || !pick.reason.trim()) {
+      out[pass] = bad("Today's pick couldn't be verified against the live data.");
+      continue;
+    }
+    if (!numOk(pick.snowTodayIn, f.today) || !numOk(pick.snowTomorrowIn, f.tomorrow)) {
+      out[pass] = bad("Today's pick couldn't be verified against the live data.");
+      continue;
+    }
+    if (pick.liftsOpen != null) {
+      const want = f.lifts ? `${f.lifts.open}/${f.lifts.total}` : null;
+      if (pick.liftsOpen !== want) {
+        out[pass] = bad("Today's pick couldn't be verified against the live data.");
+        continue;
+      }
+    }
+    out[pass] = {
+      resort: pick.resort,
+      when: pick.when,
+      reason: pick.reason.trim().slice(0, 300),
+      snowTodayIn: pick.snowTodayIn ?? null,
+      snowTomorrowIn: pick.snowTomorrowIn ?? null,
+      liftsOpen: pick.liftsOpen ?? null,
+    };
+  }
+  return out;
+}
+
+async function runPowderBets(env) {
+  const facts = await buildPowderFacts();
+  const raw = await generatePowderSummary(env, facts);
+  const passes = validatePowderSummary(raw, facts);
+  const summary = {
+    date: facts.date,
+    generatedAt: new Date().toISOString(),
+    passes,
+    notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes.trim().slice(0, 500) : null,
+    source: 'workers-ai',
+  };
+  const res = await powderBetsStub(env).fetch(new Request('https://powder-bets/store', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(summary),
+  }));
+  if (!res.ok) throw new Error(`powder-bets store failed: HTTP ${res.status}`);
+  return summary;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -885,8 +1154,45 @@ export default {
       });
     }
 
+    /* Best powder bets: the latest stored daily summary (+ the previous
+       one, so the front end can fall back and label it with its date).
+       Returns { latest: null, previous: null } when nothing has been
+       stored yet (e.g. before the first cron run) or when the
+       Durable Object binding is missing — never an error page. */
+    if (url.pathname === '/api/powder-bets') {
+      try {
+        if (!env.POWDER_BETS) throw new Error('POWDER_BETS binding missing');
+        const res = await powderBetsStub(env).fetch(new Request('https://powder-bets/read'));
+        const data = await res.json();
+        return new Response(JSON.stringify(data), {
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
+      } catch (e) {
+        return new Response(JSON.stringify({ latest: null, previous: null }), {
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+      }
+    }
+
     // Everything else: static files from ./public (index.html).
     if (env.ASSETS) return env.ASSETS.fetch(request);
     return new Response('Static assets binding (ASSETS) is not configured.', { status: 500 });
+  },
+
+  /* Daily powder-bets run (Cron Trigger, 14:00 UTC = 06:00 PST /
+     07:00 PDT). On any failure the stored summary is left untouched,
+     so the front end keeps showing the previous day's picks with
+     their date. ctx.waitUntil keeps the run alive after the trigger
+     returns; the run is mostly I/O, which doesn't count against the
+     10 ms CPU limit on the free tier. */
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runPowderBets(env).then(
+      (s) => console.log(`powder-bets: stored summary for ${s.date}`),
+      (e) => console.error('powder-bets: run failed, keeping previous summary', e),
+    ));
   },
 };
