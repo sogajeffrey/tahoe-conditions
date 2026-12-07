@@ -18,7 +18,19 @@ binding = "ASSETS"
 # that no longer exports a class with existing instances (error 10064).
 # A delete-class migration is required. The stored data was empty
 # (/api/powder-bets returned nulls), so nothing is lost.
-[[durable_objects.migrations]]
+#
+# NOTE: migrations must be TOP-LEVEL [[migrations]] in wrangler 4.x.
+# The first attempt put v2 under [[durable_objects.migrations]] and
+# wrangler 4.171.1 ignored it ("Unexpected fields found in
+# durable_objects field: migrations"), so the deploy failed with the
+# same 10064. v1 is restored here too: migration history is append-only,
+# the live Worker already has v1 applied, and dropping it risks
+# error 10074.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PowderBets"]
+
+[[migrations]]
 tag = "v2"
 deleted_classes = ["PowderBets"]
 
