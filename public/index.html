@@ -54,16 +54,7 @@
   .links{margin:10px 0 0;font-size:13px}
   .links a{margin-right:12px}
   .note{font-size:12.5px;color:var(--ink3);margin:8px 0 0}
-  /* best powder bets */
-  .powder-date{font-size:13px;color:var(--ink3);margin:0 0 14px}
-  .powder-when{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--blue)}
-  .powder-resort{font-size:17px;font-weight:700;margin-top:6px}
-  .powder-resort a{color:var(--ink);text-decoration:none}
-  .powder-resort a:hover{text-decoration:underline}
-  .powder-reason{font-size:14px;color:var(--ink2);margin:8px 0 0}
-  .powder-nums{font-size:13.5px;color:var(--ink2);margin:8px 0 0}
-  .powder-nums b{color:var(--ink)}
-  /* resorts */
+
   .resort{display:flex;flex-direction:column;gap:8px}
   .resort-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
   .resort-top h3 a{color:var(--ink);text-decoration:none}
@@ -126,13 +117,6 @@
     </div>
   </header>
 
-  <section id="powder-sec">
-    <h2>❄️ Best powder bets</h2>
-    <p class="sec-sub">One AI pick per pass, from this morning's live snow and lift data. It runs once a day at 6:00 AM PT — if today's run hasn't happened yet, yesterday's picks show with their date.</p>
-    <p class="powder-date" id="powder-date"></p>
-    <div class="grid" id="powder-bets"></div>
-  </section>
-
   <section id="roads-sec">
     <h2>🛣️ Roads to Tahoe &amp; Mammoth</h2>
     <p class="sec-sub">Caltrans chain controls &amp; closures — I-80 over Donner Pass, US-50 over Echo Summit, the highways around the lake, and US-395 / SR-203 / SR-158 down to Mammoth Lakes and June Lake.</p>
@@ -154,7 +138,7 @@
   </section>
 
   <footer>
-    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Mammoth &amp; June via Alterra; Vail resorts via their status pages; POWDR resorts via API; Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak, Homewood, Donner Ski Ranch &amp; Tahoe Donner via their own status pages) · Resort-reported snow (base, 24h, season) from Alterra's feed for Palisades, Mammoth &amp; June · Season-pass affiliations verified against the official Ikon, Epic, Indy Pass &amp; Cali Pass rosters (Dec 1, 2026) · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server. <b>Best powder bets:</b> one daily Workers AI summary (6:00 AM PT) from the same live snow and lift data, stored on the Worker — the pick cites only numbers from that data, and a failed run leaves yesterday's picks in place, labeled with their date.</p>
+    <p><b>Sources:</b> Caltrans (chain controls, lane closures, highway conditions) · Lift status direct from the resorts (Palisades, Mammoth &amp; June via Alterra; Vail resorts via their status pages; POWDR resorts via API; Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Diamond Peak, Homewood, Donner Ski Ranch &amp; Tahoe Donner via their own status pages) · Resort-reported snow (base, 24h, season) from Alterra's feed for Palisades, Mammoth &amp; June · Season-pass affiliations verified against the official Ikon, Epic, Indy Pass &amp; Cali Pass rosters (Dec 1, 2026) · Parking info from each resort's official site · National Weather Service (headline snowfall) · Open-Meteo (model range, snow level, day/night split) · OpenSkiMap / OpenStreetMap (resort lift &amp; run counts). Data refreshes every 10 minutes; road data is cached for 5 minutes on the server.
     <p>Road status can change fast in a storm. Always confirm with <a href="https://quickmap.dot.ca.gov/" target="_blank" rel="noopener">Caltrans QuickMap</a> or 1-800-427-7623 before you leave. Chains: R-1 = chains except cars/light trucks with snow tires (must still carry chains) · R-2 = chains except 4WD/AWD with snow tires on all four wheels · R-3 = chains on all vehicles, no exceptions.</p>
     <p>Built for <a href="https://tahoe.jeffventures.org/">tahoe.jeffventures.org</a> · <a href="https://www.jeffventures.org/">JeffVentures</a></p>
   </footer>
@@ -371,64 +355,7 @@ function weatherCard(w) {
   return `<article class="card wx-card"><h3>${esc(w.name)}</h3>${now}<div class="wx-day">${cells}</div></article>`;
 }
 
-/* ---------- best powder bets ---------- */
-/* One stored summary a day (from /api/powder-bets): { latest, previous }.
-   latest is today's run when it has happened; otherwise the previous
-   day's summary shows, labeled with its date. A pick that failed
-   validation server-side arrives as resort: null with an honest reason.
-   Numbers shown are only the ones the AI cited from the live data. */
-const POWDER_PASS_ORDER = ["ikon", "epic", "indy"];
-const POWDER_PASS_NAMES = { ikon: "Ikon", epic: "Epic", indy: "Indy" };
 
-function powderCard(pass, pick) {
-  const resort = pick && pick.resort ? RESORTS.find((r) => r.name === pick.resort) : null;
-  const name = resort
-    ? `<a href="${esc(resort.site)}" target="_blank" rel="noopener">${esc(resort.name)}</a>`
-    : "—";
-  const when = pick && pick.when === "tomorrow" ? "Best for tomorrow"
-    : pick && pick.when === "today" ? "Best for today" : "";
-  const reason = pick && pick.reason ? esc(pick.reason)
-    : "No pick for this pass today.";
-  const nums = [];
-  if (pick && pick.snowTodayIn != null) nums.push(`today <b>${pick.snowTodayIn}″</b>`);
-  if (pick && pick.snowTomorrowIn != null) nums.push(`tomorrow <b>${pick.snowTomorrowIn}″</b>`);
-  if (pick && pick.liftsOpen) nums.push(`lifts <b>${esc(pick.liftsOpen)}</b>`);
-  return `<article class="card"><h3>${POWDER_PASS_NAMES[pass]}</h3>
-    ${when ? `<div class="powder-when">${when}</div>` : ""}
-    <div class="powder-resort">${name}</div>
-    <p class="powder-reason">${reason}</p>
-    ${nums.length ? `<p class="powder-nums">Snow: ${nums.join(" · ")}</p>` : ""}
-  </article>`;
-}
-
-function renderPowderBets(data) {
-  const el = $("powder-bets");
-  const latest = data && data.latest;
-  const previous = data && data.previous;
-  const show = latest || previous;
-  if (!show) {
-    $("powder-date").textContent = "";
-    el.innerHTML = `<div class="err">No powder picks yet — the first daily run is at 6:00 AM PT.</div>`;
-    return;
-  }
-  const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
-  $("powder-date").textContent = show.date === todayStr
-    ? `Today's picks · generated ${fmtTime(show.generatedAt)} PT`
-    : `Showing picks from ${fmtDay(show.date)} · generated ${fmtTime(show.generatedAt)} PT (today's run hasn't happened yet)`;
-  el.innerHTML = POWDER_PASS_ORDER.map((p) => powderCard(p, show.passes ? show.passes[p] : null)).join("");
-}
-
-async function loadPowderBets() {
-  try {
-    const data = await fetchJSON("/api/powder-bets", 8000);
-    renderPowderBets(data);
-  } catch (e) {
-    $("powder-date").textContent = "";
-    $("powder-bets").innerHTML = `<div class="err">Powder picks need the deployed Worker — they run once a day at 6:00 AM PT.</div>`;
-  }
-}
-
-/* ---------- data loading ---------- */
 function openMeteoURL(locs) {
   const lat = locs.map((l) => l.lat).join(",");
   const lon = locs.map((l) => l.lon).join(",");
@@ -671,8 +598,7 @@ function render(data) {
 
 async function load() {
   $("live-text").textContent = "Loading…";
-  loadPowderBets(); // independent of /api/conditions — runs in parallel
-  try {
+
     const data = await fetchJSON("/api/conditions", 15000);
     data.mode = "worker";
     render(data);

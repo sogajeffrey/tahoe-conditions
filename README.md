@@ -26,12 +26,7 @@ A single-page dashboard showing, at a glance:
   Sierra-at-Tahoe; the other five places serve one resort each). Counts:
   All 7, Ikon 5, Epic 4, Indy 1, Cali 1, Independent 1. Pure client-side
   filtering — zero extra fetches.
-- **Best powder bets** — one AI pick per pass (Ikon / Epic / Indy) every
-  morning, from the same live snow and lift data. Runs once a day at
-  6:00 AM PT; if today's run hasn't happened yet, yesterday's picks show
-  with their date. See "Best powder bets" below.
-
-Hosted entirely on the **Cloudflare Workers free tier** — no server, no keys,
+ — no server, no keys,
 no paid services. The Worker serves the page and fetches all the live data
 server-side (which also avoids browser CORS problems).
 
@@ -51,14 +46,8 @@ Browser ──► Worker (tahoe.jeffventures.org)
               │                    │  Donner Ski Ranch, Tahoe Donner)
               │                    ├─ NWS grid forecast (7 places, headline snowfall)
               │                    └─ Open-Meteo multi-model forecast + hourly snow level
-              ├─ /api/powder-bets ──► Durable Object (latest + previous daily summary)
-              └─ /* ──► static index.html from ./public
 
-Cron Trigger (daily 14:00 UTC = 06:00 PST / 07:00 PDT) ──► Worker.scheduled()
-              ──► lifts + forecast for the 12 Ikon/Epic/Indy resorts
-              ──► Workers AI, one call for all three passes
-              ──► validated against the facts ──► Durable Object
-```
+
 
 - `/api/conditions` is cached for **5 minutes** (Cache API + `Cache-Control`),
   so repeat visitors don't hammer the sources.
@@ -98,59 +87,15 @@ Cron Trigger (daily 14:00 UTC = 06:00 PST / 07:00 PDT) ──► Worker.schedule
   preview), it fetches the Open-Meteo forecast directly in the browser and
   shows labeled sample road data from Nov 30, 2026.
 
-## Best powder bets (added Dec 6, 2026)
 
-One pick per pass — Ikon, Epic, Indy — generated once a day and shown at
-the top of the page.
-
-**How it runs (once a day, no more):** a Cron Trigger in `wrangler.toml`
-(`0 14 * * *` = 14:00 UTC = 06:00 PST / 07:00 PDT, morning Pacific time)
-fires the Worker's `scheduled()` handler. It builds a facts table for the
-12 resorts on the three passes — lift status, resort-reported snow
-(Alterra resorts only), and today/tomorrow snowfall from NWS (headline,
-where a resort maps to a forecast place) and Open-Meteo (best-match +
-model range, snow level, wind) — then makes **one** Workers AI call
-(Llama 3.1 8B Instruct) covering all three passes, not one per pass.
-One short generation a day is a tiny fraction of the Workers AI free
-tier (10,000 Neurons/day).
-
-**Grounding (never invents conditions):** the prompt instructs the model
-to use only the numbers in the facts table, with explicit nulls where
-data is missing (e.g. the four Indy resorts with no direct lift source
-show "lift status unavailable" — the pick weighs their forecast only).
-Before storing, `validatePowderSummary()` checks the output against the
-facts table: the picked resort must actually be on that pass, and every
-cited snowfall/lift number must match a value in the facts (within 0.5"
-of rounding). A pick that fails validation is dropped to a null pick with
-an honest reason ("Today's pick couldn't be verified against the live
-data") — the other passes still store.
-
-**Storage:** a Durable Object (`PowderBets`, in `src/worker.js`) holds the
-latest summary plus the previous one. A Durable Object was chosen over KV
-on purpose: it needs no pre-created namespace and no ID pasted into
-`wrangler.toml`, so the whole feature deploys with a plain push. The
-front end reads it from `GET /api/powder-bets` and shows the stored
-generation date and time. **If the daily run fails** (an upstream source
-is down, the AI call errors, or validation drops everything), the stored
-summary is left untouched — the page keeps showing the previous day's
-picks, labeled with their date. It never presents a stale pick as fresh,
-and it never fabricates a new one.
-
-**Free-tier notes:** Cron Triggers ARE on the Workers free tier — 5 per
-account, 10 ms CPU per run, 15 min wall time, 50 subrequests per
-invocation (Cloudflare Workers limits page, verified Dec 6, 2026). The
-daily run is mostly waiting on upstream fetches, which don't count
-against CPU, and it makes ~26–31 fetches (lifts + weather only, no
-roads), leaving room for the Durable Object store call. Durable Objects
-free tier: 100,000 requests/day, 13,000 GB-s/day — this uses ~2/day.
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `public/index.html` | The whole dashboard (HTML + CSS + JS, no framework) |
-| `src/worker.js` | Worker: serves the page, aggregates `/api/conditions`, runs the daily powder-bets cron |
-| `wrangler.toml` | Worker name, entrypoint, static-assets config, Workers AI + Durable Object bindings, cron schedule |
+| `src/worker.js` | Worker: serves the page and aggregates `/api/conditions` |
+| `wrangler.toml` | Worker name, entrypoint, static-assets config |
 | `README.md` | This guide |
 
 ## Deploy (Jeff — on your Cloudflare account)
@@ -212,8 +157,8 @@ Edit `public/index.html` or `src/worker.js`, then run
   waiting on upstream fetches, which don't count against CPU).
 - **Cron Triggers**: on the free tier after all — 5 per account, 10 ms CPU
   per run, 15 min wall time (Cloudflare Workers limits page, Dec 6, 2026).
-  This site uses one, for the daily powder-bets run (see above). The
-  earlier note saying cron triggers aren't on free tier was wrong.
+  This site uses none. The earlier note saying cron triggers aren't on
+  free tier was wrong.
 - **No secrets/keys** — every source here is a free public feed.
 
 ## Data sources (Caltrans + OpenSkiMap verified live Nov 30, 2026; direct lift sources, NWS, parking, passes and resort-reported snow verified live Dec 1, 2026)
@@ -245,14 +190,6 @@ Edit `public/index.html` or `src/worker.js`, then run
   Bear Valley, China Peak, Dodge Ridge and Mt. Shasta Ski Park there is no
   direct source and Liftie is disabled (bot-blocked from the Worker), so
   they always show "unavailable" with a link to the resort site.
-- **Powder picks show yesterday's date (or "No powder picks yet")**: the
-  daily run is at 06:00 PST / 07:00 PDT. Before the first run after
-  deploy, there is nothing stored yet — the section says so. If picks
-  stay a day old, the cron run failed (upstream source down, AI error, or
-  validation dropped the picks); the stored summary is kept on purpose.
-  Check the Worker logs (Workers & Pages → tahoe-conditions →
-  Observability) for `powder-bets:` lines. `GET /api/powder-bets` shows
-  exactly what is stored.
 - **Custom domain shows a Cloudflare error**: DNS can take a few minutes.
   Check **DNS → Records** for the `tahoe` record and that the Worker has the
   custom domain attached under **Settings → Domains**.
