@@ -13,6 +13,15 @@ compatibility_date = "2026-11-30"
 directory = "./public"
 binding = "ASSETS"
 
+# Durable Object cleanup: the PowderBets class was removed with the
+# "Best powder bets" revert, but Cloudflare refuses to deploy a Worker
+# that no longer exports a class with existing instances (error 10064).
+# A delete-class migration is required. The stored data was empty
+# (/api/powder-bets returned nulls), so nothing is lost.
+[[durable_objects.migrations]]
+tag = "v2"
+deleted_classes = ["PowderBets"]
+
 # Custom domain — add this AFTER the first deploy, or add the domain in the
 # Cloudflare dashboard (Workers & Pages → tahoe-conditions → Settings →
 # Domains → Add custom domain → tahoe.jeffventures.org).
