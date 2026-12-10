@@ -1,0 +1,26 @@
+# Tahoe Conditions
+
+> Live Tahoe & Eastern Sierra ski conditions: road chain controls, resort lift status, and the snow forecast — at a glance, before you drive up.
+> https://tahoe.jeffventures.org/
+
+Tahoe Conditions is a single-page site by JeffVentures that pulls together everything a skier needs before heading to Lake Tahoe or Mammoth Lakes. Data refreshes every 10 minutes (road data cached 5 minutes on the server) via a Cloudflare Worker (`/api/conditions`).
+
+## Sections
+
+- **Roads to Tahoe & Mammoth** — Caltrans chain controls and closures for I-80 over Donner Pass, US-50 over Echo Summit, SR-89, SR-267, SR-28 around the lake, US-395, SR-203 and SR-158 down to Mammoth Lakes and June Lake, plus SR-88 over Carson Pass. Includes the chain rules (R-1, R-2, R-3) and links to Caltrans QuickMap.
+- **Resorts** — Lift status, lift/run counts, resort-reported snow (base, 24h, season), and the 3-day snow outlook for 19 resorts: Palisades Tahoe, Heavenly, Northstar, Kirkwood, Sierra-at-Tahoe, Sugar Bowl, Mt. Rose, Boreal, Diamond Peak, Homewood, Donner Ski Ranch, Soda Springs, Tahoe Donner, Mammoth Mountain, June Mountain, Bear Valley, China Peak, Dodge Ridge, and Mt. Shasta Ski Park. Filterable by season pass: Ikon, Epic, Indy, Cali Pass, or Independent. Each resort links to its official site.
+- **Weather & snow forecast** — Today + next 6 days for Truckee, South Lake Tahoe, Palisades Tahoe, Heavenly, Kirkwood, Mammoth Lakes, and June Lake. Snow in inches, temperatures in °F, wind in mph, snow level, and a model range. Headline snowfall from the National Weather Service; model range, snow level, and day/night split from Open-Meteo.
+
+## Sources
+
+Caltrans (chain controls, lane closures, highway conditions); lift status direct from the resorts (Palisades, Mammoth & June via Alterra; Vail resorts via their status pages; POWDR resorts via API; others via their own status pages); National Weather Service; Open-Meteo; OpenSkiMap / OpenStreetMap (lift & run counts).
+
+## Related sites
+
+- [JeffVentures](https://jeffventures.org/) — home site, including JeffEats food picks
+- [Utah Conditions](https://utah.jeffventures.org/)
+- [Colorado Conditions](https://colorado.jeffventures.org/)
+- [Canada Conditions](https://canada.jeffventures.org/)
+- [Japan Conditions](https://japan.jeffventures.org/)
+- [Ice Coast Conditions](https://icecoast.jeffventures.org/)
+- [JeffVentures Videos](https://videos.jeffventures.org/)
