@@ -66,7 +66,7 @@ const CACHE_TTL_SECONDS = 300;
    pass rosters (see header comment). All 19 site URLs were fetched live
    Dec 1, 2026 and return 200. */
 const RESORTS = [
-  { name: 'Palisades Tahoe',  slug: 'palisades',   lat: 39.192, lon: -120.250, site: 'https://www.palisadestahoe.com',       lifts: 27, runs: 122, passes: ['ikon'], direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/palisades-tahoe.json' }, parking: { reservations: true, url: 'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program', note: 'weekends & holidays only' } },
+  { name: 'Palisades Tahoe',  slug: 'palisades',   lat: 39.192, lon: -120.250, site: 'https://www.palisadestahoe.com',       lifts: 39, runs: 270, passes: ['ikon'], direct: { kind: 'alterra', feedUrl: 'https://v4.mtnfeed.com/resorts/palisades-tahoe.json' }, parking: { reservations: true, url: 'https://www.palisadestahoe.com/mountain-information/parking-and-road-conditions/parking-program', note: 'weekends & holidays only' } },
   { name: 'Heavenly',         slug: 'heavenly',    lat: 38.940, lon: -119.912, site: 'https://www.skiheavenly.com/',         lifts: 27, runs: 143, passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.skiheavenly.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.skiheavenly.com/explore-the-resort/about-the-resort/getting-here-and-parking.aspx', note: 'weekends & peak periods before noon, California Base Area' } },
   { name: 'Northstar',        slug: 'northstar',   lat: 39.259, lon: -120.137, site: 'https://www.northstarcalifornia.com/', lifts: 20, runs: 130, passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.northstarcalifornia.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.northstarcalifornia.com/explore-the-resort/about-the-resort/getting-here.aspx', note: 'weekends & peak periods' } },
   { name: 'Kirkwood',         slug: 'kirkwood',    lat: 38.674, lon: -120.065, site: 'https://www.kirkwood.com/',           lifts: 13, runs: 58,  passes: ['epic'], direct: { kind: 'epic', pageUrl: 'https://www.kirkwood.com/the-mountain/mountain-conditions/terrain-and-lift-status.aspx' }, parking: { reservations: true, url: 'https://www.kirkwood.com/explore-the-resort/about-the-resort/parking.aspx', note: 'weekends & peak days until noon' } },
@@ -222,14 +222,30 @@ function activeClosures(lcsData, route, counties, nowEpoch) {
     const start = Number(ts.closureStartEpoch || 0);
     const end = ts.isClosureEndIndefinite === 'true' ? Infinity : Number(ts.closureEndEpoch || 0);
     if (!(start <= nowEpoch && nowEpoch <= end)) continue; // not active right now
+    // CHP code 1098 = closure finished early; the record can stay in the
+    // feed until its scheduled end, so drop it (Dec 14, 2026: I-80 Alta
+    // alternating-lanes entries were 1098'd hours before their end time).
+    if (lcs.closure.code1098 && lcs.closure.code1098.isCode1098 === 'true') continue;
     const total = Number(lcs.closure.totalExistingLanes || 0);
-    const closed = Number(lcs.closure.lanesClosed || 0);
+    // lanesClosed lists lane NUMBERS, not a count: "2" = lane 2 only,
+    // "3, RShoulder" = lane 3 + shoulder, "All" = every lane. Treating
+    // "2" as 2-of-2 lanes closed falsely flagged I-80 "Closed" Dec 14.
+    const lanesRaw = String(lcs.closure.lanesClosed || '').trim();
+    const closedCount = /^all$/i.test(lanesRaw)
+      ? total
+      : lanesRaw.split(',').filter((t) => /^\d+$/.test(t.trim())).length;
+    const facility = lcs.closure.facility || '';
+    const type = lcs.closure.typeOfClosure || 'Closure';
+    // Only a mainline closure of every lane closes the road. Ramp "Full"
+    // closures and alternating/one-way traffic keep the road passable.
+    const full = facility === 'Mainline' && total > 0 && closedCount >= total
+      && !/alternating|one-way/i.test(type);
     out.push({
-      type: lcs.closure.typeOfClosure || 'Closure',
+      type,
       where: [lcs.location.begin.beginNearbyPlace, lcs.location.begin.beginLocationName].filter(Boolean).join(' — '),
       detail: lcs.closure.typeOfWork || '',
       delay: lcs.closure.estimatedDelay || '',
-      full: total > 0 && closed >= total,
+      full,
     });
   }
   return out;
@@ -535,7 +551,13 @@ async function fetchDirectLift(resort) {
     else if (resort.direct.kind === 'powdr') r = await retryOnce(() => fetchPowdr(resort));
     else if (resort.direct.kind === 'html') r = await fetchHtmlLift(resort);
     else return null;
-    return { ...resort, liftsOpen: r.liftsOpen, runsOpen: null, status: r.status, source: 'direct', snow: r.snow || null };
+    // Prefer the direct feed's lift total when it lists more lifts than
+    // the static count (Palisades: Alterra lists 39 across both valleys;
+    // the old static 27 was Olympic Valley only). Never shrink the
+    // denominator below the static total — some feeds list only the
+    // lifts scheduled that day.
+    const lifts = r.liftsTotal && r.liftsTotal > resort.lifts ? r.liftsTotal : resort.lifts;
+    return { ...resort, lifts, liftsOpen: r.liftsOpen, runsOpen: null, status: r.status, source: 'direct', snow: r.snow || null };
   } catch (e) {
     return null;
   }
