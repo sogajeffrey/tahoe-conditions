@@ -13,26 +13,17 @@ compatibility_date = "2026-11-30"
 directory = "./public"
 binding = "ASSETS"
 
-# Durable Object cleanup: the PowderBets class was removed with the
-# "Best powder bets" revert, but Cloudflare refuses to deploy a Worker
-# that no longer exports a class with existing instances (error 10064).
-# A delete-class migration is required. The stored data was empty
-# (/api/powder-bets returned nulls), so nothing is lost.
-#
-# NOTE: migrations must be TOP-LEVEL [[migrations]] in wrangler 4.x.
-# The first attempt put v2 under [[durable_objects.migrations]] and
-# wrangler 4.171.1 ignored it ("Unexpected fields found in
-# durable_objects field: migrations"), so the deploy failed with the
-# same 10064. v1 is restored here too: migration history is append-only,
-# the live Worker already has v1 applied, and dropping it risks
-# error 10074.
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["PowderBets"]
-
-[[migrations]]
-tag = "v2"
-deleted_classes = ["PowderBets"]
+# Durable Object cleanup: PowderBets was removed with the
+# "Best powder bets" revert. This Worker was last deployed using the
+# declarative `exports` flow, so reverting to legacy `migrations`
+# fails with error 100403. Keep using exports: this deleted tombstone
+# retires the PowderBets namespace and its (empty) data on deploy.
+# The class and its binding are already absent from the code/config.
+# After a successful deploy, Cloudflare may list this entry in
+# removable_entries; it can then be removed in a later config edit.
+[exports.PowderBets]
+type = "durable-object"
+state = "deleted"
 
 # Custom domain — add this AFTER the first deploy, or add the domain in the
 # Cloudflare dashboard (Workers & Pages → tahoe-conditions → Settings →
