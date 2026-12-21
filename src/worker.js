@@ -45,7 +45,10 @@
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const CACHE_TTL_SECONDS = 300;
+const CACHE_TTL_SECONDS = 300; // fresh window
+const CACHE_STORE_SECONDS = 3600; // keep stale copy this long for SWR
+let memCache = null; // { at: epochMs, body: string } per-isolate
+let memRefreshing = false;
 
 /* Resort metadata. Lifts/runs totals: original 13 verified Nov 30, 2026 via
    OpenSkiMap; Mammoth/June/pass-resort counts verified Dec 1, 2026 against
@@ -872,33 +875,74 @@ async function buildConditions() {
   };
 }
 
+function conditionsResponse(body, cacheState) {
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/json',
+      'Cache-Control': `public, max-age=60, stale-while-revalidate=${CACHE_TTL_SECONDS}`,
+      'Access-Control-Allow-Origin': '*',
+      'X-Cache': cacheState,
+    },
+  });
+}
+
+async function refreshConditions(cache, cacheKey) {
+  if (memRefreshing) return memCache?.body;
+  memRefreshing = true;
+  try {
+    const data = await buildConditions();
+    const body = JSON.stringify(data);
+    memCache = { at: Date.now(), body };
+    // Store long-lived copy for SWR; freshness tracked via X-Cached-At.
+    await cache.put(cacheKey, new Response(body, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': `public, max-age=${CACHE_STORE_SECONDS}`,
+        'Access-Control-Allow-Origin': '*',
+        'X-Cached-At': String(memCache.at),
+      },
+    })).catch(() => {});
+    return body;
+  } finally {
+    memRefreshing = false;
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/conditions') {
       const cache = caches.default;
-      const cacheKey = new Request(url.toString(), request);
-      let res = await cache.match(cacheKey);
-      if (!res) {
-        try {
-          const data = await buildConditions();
-          res = new Response(JSON.stringify(data), {
-            headers: {
-              'Content-Type': 'application/json',
-              'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
-              'Access-Control-Allow-Origin': '*',
-            },
-          });
-          // Cache a clone; serve the original.
-          await cache.put(cacheKey, res.clone());
-        } catch (e) {
-          return new Response(JSON.stringify({ error: 'conditions unavailable', detail: String(e) }), {
-            status: 502, headers: { 'Content-Type': 'application/json' },
-          });
+      // Normalized key: ignore query/headers so all visitors share one entry.
+      const cacheKey = new Request('https://tahoe.jeffventures.org/api/conditions');
+      const now = Date.now();
+      try {
+        // 1) In-memory (same isolate): instant.
+        if (memCache) {
+          const age = (now - memCache.at) / 1000;
+          if (age >= CACHE_TTL_SECONDS && ctx) ctx.waitUntil(refreshConditions(cache, cacheKey));
+          return conditionsResponse(memCache.body, age < CACHE_TTL_SECONDS ? 'HIT-MEM' : 'STALE-MEM');
         }
+        // 2) Cache API (per-colo): serve fresh or stale, refresh in background.
+        const cached = await cache.match(cacheKey);
+        if (cached) {
+          const body = await cached.text();
+          const at = Number(cached.headers.get('X-Cached-At')) || 0;
+          memCache = { at: at || now, body };
+          const age = at ? (now - at) / 1000 : 0;
+          if (age >= CACHE_TTL_SECONDS && ctx) ctx.waitUntil(refreshConditions(cache, cacheKey));
+          return conditionsResponse(body, age < CACHE_TTL_SECONDS ? 'HIT' : 'STALE');
+        }
+        // 3) Cold: build once (~6-9s upstream), populate both caches.
+        const body = await refreshConditions(cache, cacheKey);
+        return conditionsResponse(body, 'MISS');
+      } catch (e) {
+        if (memCache) return conditionsResponse(memCache.body, 'STALE-ERROR');
+        return new Response(JSON.stringify({ error: 'conditions unavailable', detail: String(e) }), {
+          status: 502, headers: { 'Content-Type': 'application/json' },
+        });
       }
-      return res;
     }
 
     if (url.pathname === '/api/health') {
