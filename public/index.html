@@ -599,7 +599,7 @@ function render(data) {
 
 async function load() {
   $("live-text").textContent = "Loading…";
-
+  try {
     const data = await fetchJSON("/api/conditions", 15000);
     data.mode = "worker";
     render(data);
